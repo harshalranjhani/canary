@@ -1,0 +1,614 @@
+# Canary
+
+A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
+
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: spec only, nothing built yet.
+
+Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
+
+## The idea in one minute
+
+Everyone who uses a coding agent has had the week where it feels worse. Nobody can tell whether the model changed, the tool changed, or they are just tired. Public trackers answer for a public benchmark, not for your code.
+
+Canary answers for your code:
+
+1. You point it at a repository. It reads the history and proposes commits that make good tasks: ones that changed code and tests together.
+2. For each task it builds the state just before the commit, and keeps the commit's own tests as the check.
+3. It installs the project once on a Sprite and checkpoints it. That checkpoint is the one computer every run starts from.
+4. Every night it restores the checkpoint, hands the task to the coding agent, runs the tests and records what happened. The repo, the dependencies, the agent's version and the request are identical each night. Only the model behind the API can have changed.
+5. In the morning it reports. Most mornings the answer is "no change", which is worth knowing too: it wasn't the model, it was you.
+
+The canary on the page sings when all is well and goes quiet when something dropped.
+
+## Why this, and why now
+
+Checked on 27 December 2026:
+
+- **The complaint is everywhere.** Hacker News's most-voted posts that week included "Tell HN: Claude is stopping my everything" (1,649 points), "Opus had silently removed full protein sequences from our mutation SFT data" (1,540), "Ask HN: Where did you move to from Claude Code" (1,415), "Tell HN: OpenAI is nerfing their models too" (575) and "Show HN: Tracking HN sentiment on AI labs and their models" (494).
+- **Public trackers exist and miss things.** Marginlab runs 50 SWE-Bench-Pro tasks a day through Claude Code. One April 2026 write-up says it still showed "Nominal" while users were reporting a regression. A public benchmark can't see a change that only hits your kind of work.
+- **Public benchmarks are in the training data.** Tasks from your own recent or private commits can't have been memorised.
+- **It hasn't been done here.** Of 183 Hack-mas entries on GitHub that day, none measured a model or an agent over time.
+
+## What exists already, and how this differs
+
+| What | What it does | What it doesn't |
+|---|---|---|
+| Marginlab's Claude Code tracker | A fixed public benchmark, daily, through the real CLI | Your code, your tasks, other agents |
+| LiveNerf and similar | Pre-registered daily public tracking | The same |
+| EvalView, promptry, llmci, ankora | Compare prompt or agent outputs against a saved baseline, run from CI or cron | Build tasks from your commits, or give each run a whole restored computer |
+| SWE-bench | The method this borrows: start before a real fix, pass when the fix's tests pass | Personal, nightly, or yours |
+
+From their descriptions; I haven't read every tool's docs in full. Before the README claims "nobody does this", read EvalView's docs properly.
+
+## Design principles
+
+Four things Canary holds itself to, learned from projects built on Sprites before it:
+
+- The idea fits in one sentence.
+- A Sprite feature is essential rather than decorative: see [Why this needs Sprites](#why-this-needs-sprites).
+- A Visitor can press something on a live page and watch it work: see [The drill](#the-drill).
+- It has some character. Hence the canary.
+
+## The contest rules, and how we meet them
+
+| Rule | How |
+|---|---|
+| Built during Hack-mas | New repository, first commit after 26 December. No code from any earlier project |
+| An agent that runs on Fly.io Sprites | Everything runs on Sprites: the agent, the runs, the page |
+| Uses at least one Sprites connector | GitHub, a model connector, Deepgram |
+| A personal agent | It works for one person: finds their tasks, builds their environment, runs their checks, explains the failures |
+| Link to code, a demo, a short description | Public GitHub repository, our own Canary's public page (no sign-in), two sentences |
+| A post on X, Bluesky, LinkedIn or Reddit tagging @flydotio | With a short video |
+| Deadline | Before midnight PST on Friday 1 January, which is 13:30 IST on Saturday 2 January |
+
+Several projects per person are allowed since 27 December. The submission form (read on 27 December) asks for: name, email, the email on the Fly.io account if different, the agent's name, what it does in a sentence or two, which connectors, a public GitHub repo, a demo link ("tell your agent to make the url public"), the social post, and optionally anything else to add. It does not say the demo must work without sign-in; ours does anyway.
+
+On the form and on the page Canary is described as a personal agent that watches your coding agent for you, never as an "eval tool".
+
+### Connectors used
+
+- **GitHub**: reads the Owner's repositories.
+- **A model provider**: the agent under test, and Canary's own agent.
+- **Deepgram**: the canary sings the morning report.
+
+Only connectors Canary needs. None is added for its own sake.
+
+## Who it's for
+
+One developer who pays for a coding agent, uses it daily on their own repositories, and wants a straight answer to "did it get worse, or is it me?" and "would the other one do better on my code?".
+
+That developer is the **Owner** of their Canary. Anyone else looking at a Canary's public page is a **Visitor**. There are no accounts and no "users".
+
+## In and out
+
+**What the Owner gives it**
+
+- One repository of their own (more can be added later).
+- Which commits to use as tasks, or "take the best ten".
+- Which arms to compare (default: the current model and the one before it, both through Claude Code).
+- A nightly budget (default $5) and a time for the nightly run.
+- Connectors in their Fly dashboard: GitHub, at least one model provider, and optionally Deepgram.
+
+**What it gives back**
+
+- A verdict each morning: Singing, Quiet or Asleep, with one sentence saying why.
+- For every run: passed or failed, the cause if it failed, the agent's transcript, the diff it made, the test output, and the turns, tokens, seconds and cost.
+- Arms side by side on the same tasks: pass rate, median time, median cost.
+- The Song: the verdict spoken, about 20 seconds.
+
+**What is being measured**
+
+Not a public benchmark and not a graded answer. Each task is a real commit from the Owner's history: the agent starts from the code just before that commit, is given the commit's request, and passes only if the commit's own tests pass afterwards and no test that passed before now fails. Nothing is scored by a model's opinion.
+
+## How Canary uses AI
+
+Three separate uses, kept apart on purpose:
+
+| Use | Where | Which model | Through |
+|---|---|---|---|
+| **The agent under test** | The cage | Whatever the arm says | The arm's door: that provider's own connector, or a Custom API connector for a router |
+| **Canary's own agent**: picks candidate commits, tidies a request, works out how to install and test a repository, files each failure under a cause, writes the morning sentence | The perch | One fixed model, the same every night | A model connector |
+| **The Song** | The perch | Deepgram text-to-speech | The Deepgram connector |
+
+Passing or failing is never decided by a model: it is the test command's exit. Canary's own agent only chooses, explains and describes. The statistics are plain arithmetic.
+
+### Doors, and OpenRouter
+
+A **door** is the way a model is reached: the provider's own API, a router such as OpenRouter, or a subscription. The same model can behave differently through different doors, so the door is part of the arm and is shown wherever the arm is.
+
+By default an arm goes through the provider's own connector (Anthropic, OpenAI, Google). That is the cleanest measurement: nothing sits between the request and the model.
+
+OpenRouter, or any endpoint that speaks the OpenAI API, is allowed through the **Custom API connector**: the Owner gives Fly the base URL and the auth header in the dashboard, and the key stays with Fly like any other connector's. OpenRouter is not in the catalogue by name; the Custom API connector is described in the Sprite's own documentation and has not been tried.
+
+A router may send the same request to different upstream hosts on different nights, which is the kind of unseen change Canary exists to rule out. So an arm through a router follows four rules:
+
+1. **Pinned.** The request names one upstream provider and turns fallbacks off. If the router can't honour that, the run fails as "ours" rather than being answered by someone else.
+2. **Recorded.** The upstream provider and model id reported in each response are kept with the run. A change in either is shown on the page.
+3. **Labelled.** The arm is shown with its door, for example "Codex 0.159.2 · claude-opus-5-6 · via OpenRouter". It is never presented as the direct door.
+4. **Compared with itself.** Its baseline is its own earlier runs. Beside a direct arm in the Compared table, the difference in door is visible.
+
+With those, a router arm is a fair thing to measure, and for an Owner who uses OpenRouter day to day it is the right one: it is the door they actually use. It also lets Try a model reach many models through one connector.
+
+Which coding agents can use it: an agent that speaks the OpenAI API (Codex, or the Bare arm). Claude Code speaks Anthropic's API; whether it can be pointed at OpenRouter is unproven. Canary's own agent may use a router door too, since all it needs is one fixed model.
+
+## Getting your own Canary
+
+### Install
+
+One script in this repository, run from the Owner's machine with the Fly CLI. It creates the perch and the cage in the Owner's organisation, sets the labels, the grants and the schedule, starts the perch's two services, and prints the URL of the setup screen. About a minute.
+
+Running the script again updates Canary's own code. It does not touch the cage's checkpoint, so the arms and the measurements are undisturbed. There is no other update mechanism in version one.
+
+### Sign-in
+
+The perch runs two HTTP services:
+
+- **The page**: private until the Owner turns on "Make public".
+- **The Owner's controls**: always private.
+
+A private service is behind Fly's own login, for the organisation's admins. So the Owner signs in with the Fly account they already have, and Canary holds no passwords, no sessions and no user table. From the Fly CLI's help (`--url-auth`, `--public-service`, `--private-service`); not yet tried on a real Sprite.
+
+### Setup
+
+One screen, four steps that reveal in order, each with a default already chosen:
+
+1. **Connect**: GitHub, a model provider and Deepgram, each shown as connected or missing, with a link to the dashboard page that connects it. Connectors can only be set up from the dashboard. Deepgram is optional; without it the canary has no Song.
+2. **Repository**: pick one from the Owner's GitHub repositories.
+3. **Tasks**: the candidate commits with a one-line reason each, the best ten ticked, and the proof running live beside them.
+4. **Start**: shows the cost before anything is spent ("First comparison: about $6. Then up to $5 a night."), both figures editable. Then it builds the cage and runs two arms on the proven tasks straight away.
+
+With the defaults accepted that is four clicks, and the Owner has a real comparison within the hour rather than waiting a week for drift.
+
+### What a Visitor can see
+
+A new Canary's page is private. When the Owner makes it public:
+
+- for a public repository, everything is shown: requests, transcripts, diffs, test output;
+- for a private repository, only outcomes are shown: the verdict, the chart, the grid and the causes. No request text, transcript, diff or test output.
+
+## What it does, step by step
+
+### 1. It finds tasks in your history
+
+Given a repository, Canary reads recent commits through the GitHub connector and keeps the ones that:
+
+- changed at least one test file and at least one non-test file,
+- are small (default: under 200 changed lines outside tests, at most 8 files),
+- have a message that says what was wanted, or link to an issue or pull request that does.
+
+It shows the candidates with a one-line reason each. You pick, or let it take the best ten.
+
+### 2. It turns a commit into a task
+
+A task is:
+
+- **Start**: the repository as it was at the commit's parent.
+- **Request**: the commit message, plus the linked issue or pull request text if there is one. Canary may tidy the wording but never adds a hint about the fix. The original stays beside it.
+- **Check**: the commit's test files, copied over whatever the agent left, then the test command. Following SWE-bench: the tests the commit made pass must pass, and the tests that passed before must still pass.
+
+### 3. It proves the task is fair before using it
+
+Each new task is run three times in two states, with no model involved:
+
+- start state plus the commit's tests: the target tests must **fail**,
+- the real commit: every test must **pass**.
+
+A task that doesn't behave that way all three times is rejected with the reason ("its tests pass without the fix", "flaky: passed 2 of 3"). Only proven tasks are scheduled.
+
+### 4. It builds the cage once
+
+Canary's own agent reads the repository, works out how to install it and how to run its tests, tries both, and writes what worked into `canary.yml` for that repository. Then it checkpoints the Sprite. That checkpoint holds the repository, its dependencies, the test tools and the coding agents at fixed versions.
+
+If the repository needs a database or another service, it runs in Docker inside the Sprite and is part of the checkpoint.
+
+### 5. Every night it runs
+
+On a schedule (default 02:30 in the owner's time zone), for each task and each arm chosen for that night:
+
+1. Restore the cage to its checkpoint.
+2. Put the task's start state in place.
+3. Start the coding agent with the request, unattended, with limits on time and turns.
+4. When it stops, copy the commit's tests in and run the check.
+5. Keep the result, the agent's full transcript, the diff it made, the test output, and the tokens, time and cost.
+
+### 6. It reads the failures
+
+For each failed run Canary's own agent reads the transcript and files it under one cause:
+
+- **refused**: the agent declined the task,
+- **gave up**: it stopped without a change,
+- **wrong fix**: it changed code and the tests still fail,
+- **broke something**: the target tests pass and others now fail,
+- **ran out**: it hit the time or turn limit,
+- **ours**: the environment failed (network, disk, the test runner). These are left out of the score and listed apart.
+
+### 7. It decides whether anything changed
+
+See [Deciding what counts as a change](#deciding-what-counts-as-a-change). The short version: it compares the last few nights against a baseline, and speaks up only when the difference is bigger than the noise between identical runs.
+
+### 8. It reports
+
+- **The page**: the canary, the chart, the grid of tasks by night, every run open to inspect.
+- **The Song**: a spoken morning report through Deepgram, about 20 seconds.
+
+A dated log committed to a repository, and a message on mornings when something changed, are left for after version one.
+
+## What it won't do
+
+- It doesn't rank models for anyone else. Results are for one person's tasks.
+- It doesn't call a change from one bad night.
+- It doesn't push to your repositories, open pull requests or touch your code. It only reads them.
+- It isn't a hosted service. Nobody but the Owner holds their results, their keys or their code.
+- It doesn't claim to test one door when it is using another: not a subscription when it is using API billing, and not the direct API when it is going through a router. See [Models and billing](#models-and-billing).
+
+## Words
+
+Defined in [GLOSSARY.md](GLOSSARY.md): Owner, Visitor, Canary, Perch, Cage, Singing, Quiet, Asleep, Song, Task, Arm, Door, Run, Night, Baseline.
+
+## Architecture
+
+Two Sprites per Canary, both in the Owner's own Fly organisation.
+
+```
+  Visitor ─page (public if the Owner says so)──┐
+  Owner ───page + controls (Fly login)─────────┤
+                 ┌─────────────────────────────▼ perch ─────────────────────────┐
+                 │ Canary's agent · schedule · records (SQLite)                 │
+                 │ services: page, owner controls                               │
+                 │ connectors: GitHub, model (for its own thinking), Deepgram   │
+                 └───────────────┬──────────────────────────────────────────────┘
+                                 │ grants: sprite.restore, sprite.exec,
+                                 │         sprite.checkpoint
+                 ┌───────────────▼────────── cage ──────────────────────────────┐
+                 │ your repo + dependencies + coding agents, checkpointed       │
+                 │ connectors: the model under test, nothing else               │
+                 │ network: none, or package registries only                    │
+                 └──────────────────────────────────────────────────────────────┘
+```
+
+A second cage forked from the same checkpoint, so two arms run at once, is left for after version one.
+
+### `canary-perch`
+
+- Canary's own agent: finds tasks, builds the cage, reads failures, writes the report.
+- The schedule: a Sprite automation on a cron expression. The Sprite sleeps the rest of the time.
+- The records: one SQLite file.
+- Two HTTP services: the page, and the Owner's controls. See [Sign-in](#sign-in).
+- Connectors: GitHub (read repositories), a model connector for its own thinking, Deepgram.
+
+### `canary-cage`
+
+- Holds the repositories under test and the checkpoints.
+- Runs every task. Restored to its checkpoint before each run.
+- Connectors: only the model under test. **No GitHub.** The agent being measured can't reach your repositories or any credential.
+- Network: locked. If the dependencies are already in the checkpoint, the cage needs no internet at all, since connectors are reached over the Sprite's own bridge rather than the network.
+
+### Why two
+
+The thing being measured runs code it wrote itself, unattended, with every permission check off. It must not share a computer with Canary's records, the GitHub connector or the page. Two Sprites and a grant make that a property of the platform rather than a promise in a prompt.
+
+### How the perch drives the cage
+
+Service grants can cover platform capabilities by label: `sprite.restore`, `sprite.exec`, `sprite.fork`, `sprite.destroy`, `sprite.checkpoint`. The perch holds `sprite.restore`, `sprite.exec` and `sprite.checkpoint` for Sprites labelled `cage`, and uses them from inside with no API token:
+
+```sh
+sprite-env sprite restore canary-cage <checkpoint>
+sprite-env sprite exec canary-cage --timeout-ms 600000 -- /bin/sh -lc '…'
+```
+
+**An exec lasts at most 10 minutes** (`timeout_ms` at most 600000). A coding task can take longer, so a run is started as a background job inside the cage and the perch polls for its result file with short execs. Keep-awake holds (at most an hour per call, renewable) keep the cage running while it works.
+
+### Getting a repository into the cage without giving it GitHub
+
+The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. Public repositories can simply be cloned while the cage is being built, before its network is locked.
+
+Unknown: GitHub's tarball endpoint redirects to another host (`codeload.github.com`), which the connector may not follow. If it doesn't, read the tree and blobs through the API instead.
+
+### Models and billing
+
+Checked on the account on 27 December 2026. The connector catalogue listed 136 providers, including:
+
+- **Anthropic** (API key), **OpenAI** (API key), **Google Gemini** (API key), Bedrock, Cerebras and others,
+- **Claude (linked billing)**: "Bill a Sprite's Claude API requests to your own Claude organization". This is API billing, not a Max or Pro subscription,
+- **Deepgram**: prerecorded speech recognition and text-to-speech,
+- **GitHub** (OAuth, scopes `repo` and `read:org`).
+
+Fly's site also lists a **Codex (ChatGPT subscription)** connector, but it was not offered on this account that day; the catalogue says providers vary by organization during rollout.
+
+So version one measures the API door, and says so on the page. A subscription lane may behave differently from the API. If the Codex subscription connector appears, it becomes an arm.
+
+No connector was connected on the account yet. Connecting them is a dashboard step for the owner.
+
+### The coding agents
+
+Found preinstalled on a new Sprite on 27 December 2026, under `/opt/s2-default`:
+
+| Agent | Version |
+|---|---|
+| Claude Code (`claude`) | 2.1.286 |
+| Codex (`codex`) | 0.159.2 |
+| Gemini CLI (`gemini`) | 0.62.0 |
+| Antigravity (`agy`) | 1.2.14 |
+| Cursor (`cursor-agent`) | 2026.09.28 |
+| GitHub Copilot CLI (`copilot`) | 1.0.90 |
+| Grok (`grok`) | 1.0.44 |
+| Muse (`muse`) | 1.0.1 |
+| Pi (`pi`) | 0.99.2 |
+| Amp (`amp`) | a December 2026 build |
+
+Also there: Node 26.10, Bun 1.4.2, Python 3.14.8, git 2.53, sqlite3, 8 CPUs, 8 GB of memory, 100 GB of disk. Claude Code's settings on the Sprite already default to bypassing permission prompts. Out of the box `claude -p` answers "Not logged in": it needs pointing at a connector.
+
+Because the agents are files on the Sprite's disk, a checkpoint pins their versions. That is the point: the binary can't drift between nights unless Canary updates it on purpose.
+
+### Three kinds of arm
+
+- **Frozen**: the agent at the checkpointed version. Anything that changes is on the model's side.
+- **Latest**: the agent updated before the run. This is what you'd actually experience day to day.
+- **Bare**: no coding agent at all, just Canary's own small tool loop (run a command, edit a file) calling the model through the connector.
+
+Read together they say where a drop came from: Frozen and Bare both drop, the model changed; only Latest drops, the tool changed.
+
+Version one ships Frozen. Bare is next, and is also the fallback if the agent CLIs won't run through the gateway. Latest is left for after version one.
+
+### Checkpoint, restore and fork
+
+Measured on real Sprites on 26 December 2026:
+
+| Action | Time |
+|---|---|
+| Create a Sprite | about 3 s |
+| Checkpoint from inside | 0.6 s |
+| One Sprite restoring another by grant | 3.8 s, app answering straight after |
+| Fork from inside | 0.9 s, first request 4.3 s |
+| Wake from sleep | about 1.3 s warm, 4 to 5 s cold |
+
+Also confirmed: writes in a fork don't touch the source; a Sprite with its network denied still reaches the connector gateway; a schedule made from inside runs on time; Docker works and comes back after a restore.
+
+`sprite-env` has no fork command. Forking from inside goes through the local API socket (`POST /v1/sprites/<source>/control/fork`), which I didn't find documented and which could change. Version one only restores in place; fork would be for a second lane later.
+
+### Limits to design around
+
+- **Free plan: 3 Sprites.** A Canary takes two, perch and cage, so runs are serial and one repository is the default. The install script checks there is room before creating anything.
+- Checkpoint, restore and fork: 30 a minute. The last 100 checkpoints are kept. Fork depth 8.
+- An exec lasts at most 10 minutes.
+- A Sprite may make 2,000 connector requests a minute with 32 open at once.
+- The first network rules cold-restart a Sprite. A Sprite with a network policy can't be suspended; it warm-stops instead.
+- A fork inherits its source's network policy, labels, config and schedules, but not its URL settings.
+
+### What it costs
+
+Sprite compute is small: the perch sleeps all day, and the cage runs for the length of the night's runs.
+
+The model is the real cost. Fly's own customer story puts a complete coding task at about 64 cents. On that figure:
+
+| Nightly plan | Runs | Rough cost a night |
+|---|---|---|
+| 8 tasks, once each | 8 | about $5 |
+| 10 tasks, three times each | 30 | about $19 |
+
+So there is a nightly budget (default $5), set by the Owner at setup, where the cost of the first comparison is shown before it runs. Canary rotates tasks to stay inside it, and runs the full set weekly. A smaller budget means a change takes more nights to confirm, and the page says how many.
+
+## Deciding what counts as a change
+
+Identical runs of the same task don't always end the same way. Everything here exists to avoid crying wolf.
+
+- **Baseline**: the first seven nights, or a backfill (the same tasks run many times in one go).
+- **The main signal**: pass rate over the last seven nights against the baseline, compared with Fisher's exact test. Canary goes quiet only when the difference is unlikely to be chance (p under 0.05) **and** at least 10 points.
+- **A flipped task**: a task that passed every time in the baseline and now fails every time is flagged by name, even if the overall rate hasn't moved.
+- **Quieter signals**, shown as bands rather than alarms: turns taken, tokens, time, cost, size of the diff, refusals, give-ups. A model can keep passing while taking twice the turns.
+- **What the API said**: the model id in each response and any version fields are recorded, so a change of name is visible.
+
+Honest arithmetic: with 30 runs a night, telling 80% from 60% with reasonable confidence needs about 80 runs on each side, so roughly three nights. With 8 runs a night it takes about ten. The page states the number for the current plan.
+
+## Day one: what it shows before any drift
+
+Five days can't show drift. So on day one it compares arms instead, on the same tasks and the same checkpoint:
+
+- last model against this one (for example claude-opus-5-5 against claude-opus-5-6),
+- one agent against another (Claude Code against Codex against Gemini CLI), where the connectors allow.
+
+That answers the other question people are asking that week: "where should I move to?". It also fills the page with real data on the first day. Nightly runs start as early in the week as possible so that submission day has four or five real nights behind it.
+
+## The page
+
+One page, served by the perch, for the Owner and for Visitors alike. There is no separate dashboard: the Owner sees the same page with a few controls added. A Visitor should understand it in ten seconds and be able to press something.
+
+### The first screen
+
+Three things, and nothing else above the fold:
+
+- **The canary**, drawn on a perch with no cage around it ("Cage" means only the Sprite where runs happen). Singing: no change. Quiet: a change was detected. Asleep: no runs yet. Press it to hear the Song.
+- **One sentence**: "No change in 5 nights across 10 tasks" or "Quiet since 30 Dec: 3 tasks that used to pass now fail".
+- **One button**: "Make the model worse" (the drill). Visitors also see "Get your own Canary" beside it, which opens a small panel with the install command and a copy button.
+
+### Below it
+
+- **The evidence**, as one unit: pass rate by night for each arm with the baseline as a band, and under it the grid, tasks down and nights across, a square per run coloured by outcome.
+- **Compared**: a small table of pass rate, median time and median cost. Each arm is shown as what it is ("Claude Code 2.1.286 · claude-opus-5-6"); the word "arm" doesn't appear on the page.
+- **How it works, and how it's kept honest**: the Sprites table below, what is measured, which door (API), tonight's budget, and how many nights a change would take to confirm.
+
+Clicking a square opens that run in a side drawer: the request, the transcript, the diff, the test output and the cause. The Visitor never leaves the page.
+
+### Try a model
+
+An Owner control: pick any model the Owner's connectors offer, and Canary runs it on the proven tasks straight away, on the same checkpoint as everything else. The squares fill in live, as in the drill, and the model joins the Compared table. It answers "should I switch?" without waiting for a night. The cost is shown before it runs and counts against the budget.
+
+### The Owner's controls
+
+Shown only to the Owner, on the same page: run now, try a model, add a repository, change the budget, make the page public, and whether Visitors may run the drill. The setup screen is described under [Setup](#setup) and is built from the same parts.
+
+### The look
+
+- Near-monochrome. Canary yellow is the only accent, and belongs to the bird and the primary button. Outcome colours in the grid are muted so they don't compete.
+- One typeface. No gradients, glows or badges. Light and dark, following the system.
+- The first screen and the drill are designed for a phone first. The grid may scroll sideways there; the grid and the run drawer are designed for a desktop.
+- Hand-written HTML, CSS and SVG. No framework, no build step.
+
+Our own Canary, made public, is the landing page and the demo. There is no separate marketing site.
+
+### The drill
+
+A button: **"Make the model worse"**.
+
+It secretly swaps one arm to a much weaker model and runs three quick tasks live, about two minutes. The squares fill in as they finish, the rate falls out of the band, and the canary stops singing. Then it puts the model back. The first square should appear within about 20 seconds.
+
+The Owner can always run it; it is their money. Visitors can run it only if the Owner allows. On our own Canary they can: one drill at a time, a handful a day, and a recorded replay when the limit is reached or the budget is spent.
+
+### Why this needs Sprites
+
+| Canary needs | Sprites give |
+|---|---|
+| The same computer for every run and every arm | Checkpoint once, restore in under 4 seconds |
+| A sign-in for the Owner without writing one | A private service behind Fly's own login, beside a public one |
+| A Canary of your own, not a seat on ours | Two Sprites in your organisation, made by one script |
+| Ten coding agents ready to compare | Preinstalled on every Sprite, pinned by the checkpoint |
+| An unattended agent with all permissions off, kept away from your code and keys | Its own Sprite, no GitHub connector, network denied |
+| Model keys that the measured agent can't read | Connectors: the key never enters the Sprite |
+| To cost nothing between nights | Sleeps when idle, woken by its own schedule |
+| A real project's database and services | Docker inside the Sprite, kept in the checkpoint |
+
+## Records
+
+One SQLite file on the perch, checkpointed after each night.
+
+| Table | Holds |
+|---|---|
+| `repos` | Repository, how to install it, how to test it, the cage checkpoint |
+| `tasks` | Commit, parent, request (original and tidied), check, target tests, proof results, state |
+| `arms` | Agent, version, model, door, pinned upstream if the door is a router, settings, kind (frozen, latest, bare) |
+| `nights` | When, budget, which runs were planned |
+| `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
+| `artifacts` | Per run: transcript, diff, test output |
+| `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
+| `settings` | Budget, run time, whether the page is public, whether Visitors may run the drill |
+
+## The repository
+
+Bun 1.4 is on every Sprite, with a web server and SQLite built in, so the whole thing can have no dependencies to install.
+
+```
+canary/
+  spec.md
+  README.md
+  src/
+    perch/        the agent, schedule, statistics, the two HTTP services
+    cage/         the script that runs one task and writes a result file
+    page/         the page and the setup screen: HTML, one CSS file, one script
+  tasks/          example tasks for the demo
+  scripts/        the install script: the two Sprites, the grants, the schedule
+  docs/adr/       decisions
+  GLOSSARY.md     the words
+```
+
+## What must be proven first
+
+None of these has been tested. Any one failing changes the design, so they come before any real building.
+
+1. **A coding agent runs unattended through a model connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, the Bare arm becomes version one.
+2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling.
+3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub.
+4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable.
+5. **Tokens and cost can be read** from the agent's output.
+6. **Repository contents through the GitHub connector**, given the redirect to another host.
+7. **Deepgram text-to-speech through its connector.**
+8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
+9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install.
+10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
+11. **OpenRouter through the Custom API connector**: that the connector can send the `Authorization: Bearer` header OpenRouter expects, that a request can pin one upstream provider with fallbacks off, and that the response reports which upstream answered. If any fails, router arms are dropped and direct connectors remain.
+
+## Build plan
+
+Deadline: 13:30 IST on Saturday 2 January. Aim to submit on the evening of Friday 1 January.
+
+| Day | Work |
+|---|---|
+| Sun 27 | Connect GitHub, a model connector and Deepgram. Prove items 1 to 4 and 9 |
+| Mon 28 | Task maker: candidates, start state, check, proof. Cage build and checkpoint. One run by hand, then scripted |
+| Tue 29 | Schedule, records, arms. Backfill two models on ten tasks. **Start nightly runs** |
+| Wed 30 | Statistics and verdicts. The page: canary, sentence, evidence, compared, run drawer |
+| Thu 31 | The install script and the setup screen. The drill. Try a model |
+| Fri 1 | The Song. Install on a clean organisation. README with the Sprites table, video, post, submit |
+
+### If time runs short, cut in this order
+
+1. Try a model.
+2. Adding a second repository.
+3. Other vendors' agents: ship Claude models only, two versions.
+4. The outcomes-only view: a Canary on a private repository simply can't be made public.
+5. Live proof in the setup screen: show the result when it's done instead.
+6. The Song.
+
+Never cut: proving tasks, the restore before every run, the statistics, the drill, the install script.
+
+### Left for after version one
+
+Cut on 27 December to make room for install and setup:
+
+- The second lane (a forked cage, so two arms run at once).
+- The Latest arm.
+- The log repository.
+- The push or email message.
+- "Try your repo" as a feature for Visitors. Listing a repository's candidate commits is now the second and third steps of setup.
+
+### If there's time left
+
+- The Bare arm alongside Frozen.
+- Refusal probes: requests you've had refused before, checked only for whether the agent attempts them.
+- A weekly summary.
+
+## The demo
+
+Ninety seconds:
+
+1. "Did it get worse, or is it me?" Show the Hacker News front page.
+2. One command. Two Sprites appear, and the setup screen opens behind the Fly login.
+3. Setup: pick a repository, and Canary lists the commits that make good tasks and proves them.
+4. A run: restore, the agent working, the test going green.
+5. The page: five nights, singing. Two models side by side.
+6. Press "Make the model worse". The squares go red, the canary goes quiet.
+7. The Sprites table. "The same computer, every night. Only the model can have changed. Get your own."
+
+### What our own Canary watches
+
+The demo needs the Owner's own public repositories, so every transcript and diff can be opened. A first pass over them on 27 December, counting commits that changed code and tests together in at most 8 files (before the line limit and before proof):
+
+| Repository | Language | Such commits |
+|---|---|---|
+| `alfred-workflows` | Python | 13 |
+| `paste` | Go | 6 |
+| `blurt` | Shell | 5 |
+| `industry-copilot` | TypeScript | 4 |
+| `alfred-workflows` and `paste` together | | 19 |
+
+That is thin for ten proven tasks from one repository. Start with `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
+
+## Risks
+
+| Risk | What to do |
+|---|---|
+| Agents won't run unattended through the gateway | Ship the Bare arm |
+| Results too noisy with few tasks | Repeats, the 10-point floor, honest "nights to confirm" |
+| Model cost | Nightly budget, rotation, small quick tasks for the drill |
+| A repository that's hard to install | Start with two or three small well-tested ones; let the agent write `canary.yml` |
+| Reads as an attack on a vendor | It isn't one. It measures, and mostly reports "no change" |
+| Tasks memorised from public repositories | Prefer commits after the model's cutoff, and the owner's own repositories |
+| Three-Sprite limit | Serial runs, two Sprites per Canary, one repository by default |
+| Install fails on someone else's account | Try it on a clean organisation before submitting; the script checks for room and for the Fly CLI first |
+| An Owner publishes private code by accident | The page is private by default, and shows outcomes only for a private repository |
+| Too few good commits in the demo repositories | Two repositories, then one open-source project, named on the page |
+| It reads as a developer tool rather than a personal agent | It works for one person on their own code; describe it by that person and their question |
+| Only five days of data | A backfill gives a baseline on day one, and the drill shows a drop being caught |
+
+## Sources
+
+- Hack-mas rules and submission form: https://fly.io/hackmas/
+- Sprites connectors: https://fly.io/sprites/ecosystem/
+- Sprites documentation: `ssh docs@sprites.dev`, and `/.fly/AGENTS.md` on any Sprite
+- Marginlab's Claude Code tracker: https://marginlab.ai/trackers/claude-code
+- A regression the tracker didn't show: https://yage.ai/share/claude-code-runtime-regression-en-20260407.html
+- Ninety-five days of pass rates: https://dev.to/dylan_brown_4c803aefcfe51/i-tracked-claude-code-and-codex-pass-rates-for-95-days-what-getting-dumber-actually-looks-like-21le
+- EvalView: https://pypi.org/project/evalview/
+- promptry: https://pypi.org/project/promptry/0.6.0/
+- llmci: https://pypi.org/project/llmci/
+- ankora: https://pypi.org/project/ankora/
+- Hacker News, "Everyone is building something and no one is using anything": https://news.ycombinator.com/item?id=51061881
