@@ -4,7 +4,7 @@
 
 **Blocked by:** 17 (The drill)
 
-**Status:** in-progress
+**Status:** done
 
 Built on 28 December 2026 and tried for real on two Sprites (since destroyed), for $0.025 of model calls. How it works, and what each model did, is in spec.md under "Try a model". The direct Door was tested with a fake Anthropic connector only, because none is connected on the account.
 
