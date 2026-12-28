@@ -116,7 +116,7 @@ Passing or failing is never decided by a model: it is the test command's exit. C
 
 A **door** is the way a model is reached: the provider's own API, a router such as OpenRouter, or a subscription. The same model can behave differently through different doors, so the door is part of the arm and is shown wherever the arm is.
 
-Version one's default door is **OpenRouter**, through Fly's own OpenRouter connector: the Owner gives Fly their OpenRouter key in the dashboard and says which Sprites may use it, and the key stays with Fly. One connector reaches every model OpenRouter carries, so the arms, Canary's own agent and Try a model all need only this one. On 28 December 2026 a Sprite read the key's limit and a model's endpoint list through it; no model has been called through it yet.
+Version one's default door is **OpenRouter**, through Fly's own OpenRouter connector: the Owner gives Fly their OpenRouter key in the dashboard and says which Sprites may use it, and the key stays with Fly. One connector reaches every model OpenRouter carries, so the arms, Canary's own agent and Try a model all need only this one. Proven from a Sprite on 28 December 2026 with Claude Code and two DeepSeek snapshots.
 
 A router may send the same request to different upstream hosts on different nights, which is the kind of unseen change Canary exists to rule out. So every arm through a router follows four rules:
 
@@ -129,7 +129,7 @@ With those, a router arm is a fair thing to measure, and for an Owner who uses O
 
 An Owner who would rather have nothing between the request and the model can connect a provider's own connector (Anthropic, OpenAI, Google) as well, or instead. That is a direct door. The same model through both doors is two arms.
 
-Which coding agents can use OpenRouter is unproven. Claude Code speaks Anthropic's API, so it needs OpenRouter to answer in that format through the connector. If it won't, the order is: Codex, which speaks the OpenAI API; then the Bare arm. Canary's own agent only needs one fixed model through the same connector, pinned the same way.
+Claude Code speaks Anthropic's API, and OpenRouter answers in that format through the connector: proven on 28 December 2026, with the [exact settings](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector). If a later version stops working this way, the order is: Codex, which speaks the OpenAI API; then the Bare arm. Canary's own agent only needs one fixed model through the same connector, pinned the same way.
 
 ## Getting your own Canary
 
@@ -320,7 +320,7 @@ So version one measures API doors, OpenRouter by default, and says which on the 
 
 No connector was connected on the account on 27 December. On 28 December the Owner connected GitHub, OpenRouter and Deepgram. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix, by labels, or to every Sprite.
 
-Checked from a Sprite on 28 December (ticket 04): all three connectors were open to every Sprite (`allow_all: true`), so the cage could reach GitHub. The prefix `canary-` would not fix that, because the cage's name starts with it too. GitHub and Deepgram need to be limited to a label only the perch carries (`perch`); the prefix suits OpenRouter, which both Sprites use. This is waiting for the Owner. The OpenRouter key's limit was $5 a month, resetting on 1 January, with nothing used.
+Checked from a Sprite on 28 December (ticket 04): all three connectors were open to every Sprite (`allow_all: true`), so the cage could reach GitHub. The prefix `canary-` would not fix that, because the cage's name starts with it too. GitHub and Deepgram need to be limited to a label only the perch carries (`perch`); the prefix suits OpenRouter, which both Sprites use. Later that day the Owner limited OpenRouter to the name prefix `canary`, and the other two, but by the name prefix `perch` rather than the label: the cage is now refused, and so would `canary-perch` be. Changing that to the label is waiting for the Owner. The OpenRouter key's limit was $5 a month, resetting on 1 January, with nothing used when first read.
 
 ### The coding agents
 
@@ -351,7 +351,7 @@ Because the agents are files on the Sprite's disk, a checkpoint pins their versi
 
 Read together they say where a drop came from: Frozen and Bare both drop, the model changed; only Latest drops, the tool changed.
 
-Version one ships Frozen. Bare is next, and is also the fallback if the agent CLIs won't run through the gateway. Latest is left for after version one.
+Version one ships Frozen. Bare is next, and is also the fallback if Claude Code and Codex ever stop working through the gateway. Latest is left for after version one.
 
 ### Checkpoint, restore and fork
 
@@ -510,17 +510,82 @@ canary/
 
 None of these has been proven unless its entry says so. Any one failing changes the design, so they come before any real building.
 
-1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one.
+1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one. **Proven on 28 December 2026** with Claude Code, which version one ships with; see [below](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling.
-3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **Not proven, 28 December 2026**: a new Sprite named `canary-t04-cage` got 200 from GitHub, because the connector was open to every Sprite. Waiting for the Owner to limit it to the label `perch`; label access itself is untested. Items 1, 4 and 5 wait for this, since no agent should run unattended beside a GitHub connector that can write; item 11 is in the same ticket and waits with them.
-4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable.
-5. **Tokens and cost can be read** from the agent's output.
+3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half is not**: all three were set by name prefix (`canary` for OpenRouter), and the one on GitHub and Deepgram would refuse `canary-perch` too. Labels and forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
+4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable. **Proven on 28 December 2026**: every host denied and none needed. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
+5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
 7. **Deepgram text-to-speech through its connector.**
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install. **Proven on 28 December 2026**; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
-11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. Not tested yet; on 28 December 2026 OpenRouter's endpoint list showed StepFun (`stepfun/fp8`) serving both snapshots, matching the arms table.
+11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. **Proven on 28 December 2026** for StepFun at 8-bit, both snapshots. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
+
+### Items 1, 3, 4, 5 and 11: Claude Code through the OpenRouter connector
+
+Proven on 28 December 2026, except for connector access by label (item 3), from one Sprite standing in for the cage (`canary-t04-cage`, since destroyed), named `canary-…`, with the network denied from before the agent first started. **Version one ships with Claude Code** (2.1.286, as found on the Sprite). Codex wasn't needed or tried, and Bare stays the fallback.
+
+The job: a one-line bug in `sum.js` with a failing Bun test. It was run on a fake gateway first, then twice for real.
+
+| | First | Second |
+|---|---|---|
+| Tests before, after | fail, pass | fail, pass |
+| Time | 3.7 s | 4.9 s |
+| Turns (`num_turns`), model responses | 5, 4 | 5, 4 |
+| Tokens: input not cached, input from cache, output | 16,153, 46,080, 283 | 16,150, 46,080, 277 |
+| Cost | $0.00135 | $0.00135 |
+| Model id, upstream reported | `deepseek/deepseek-v4.1-flash-1214`, StepFun | the same |
+
+These are toy jobs; ticket 06 measures a real task. Each response starts from about 15,500 tokens of Claude Code's own prompt and tools, mostly cached after the first. All of ticket 04's real calls came to $0.0027: the key read $5.0000 left before and $4.9973 after. That matches the sum of the costs in the outputs; the small pinning requests below came to about a thousandth of a cent.
+
+**The settings.** `$O` is the OpenRouter connector's `gateway_base_url`, with nothing added; Claude Code adds `/v1/messages` itself. The token is the literal word `none`, so that Claude Code doesn't ask for a login; the gateway supplies the real key.
+
+```sh
+M=deepseek/deepseek-v4.1-flash-1214
+export ANTHROPIC_BASE_URL=$O ANTHROPIC_AUTH_TOKEN=none ANTHROPIC_API_KEY=
+export ANTHROPIC_MODEL=$M ANTHROPIC_DEFAULT_OPUS_MODEL=$M ANTHROPIC_DEFAULT_SONNET_MODEL=$M \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL=$M CLAUDE_CODE_SUBAGENT_MODEL=$M
+export CLAUDE_CODE_EXTRA_BODY='{"provider":{"only":["stepfun/fp8"],"allow_fallbacks":false}}'
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=4000 CLAUDE_CODE_MAX_RETRIES=1
+
+timeout 100 claude -p "<request>" --model $M --max-turns 8 \
+  --output-format stream-json --verbose --include-partial-messages \
+  --dangerously-skip-permissions --setting-sources project,local --strict-mcp-config \
+  </dev/null >stream.jsonl 2>err
+```
+
+- `CLAUDE_CODE_EXTRA_BODY` is what carries the pin. OpenRouter's guide says Claude Code can't send `provider`, but this version adds the object to every request the job made, as the fake gateway's log showed. Requests from Claude Code's own subagents weren't tried. It isn't a documented promise, so check the upstream of every response, and check this again if the pinned version changes.
+- `--setting-sources project,local` leaves out the Sprite's own hooks and `CLAUDE.md`, which would add their text to the request.
+- The limits (8 turns, 100 s, 4,000 output tokens, 1 retry) are for this toy job. Ticket 06 should choose larger ones.
+- Claude Code prints `unrecognized_model` to standard error. It is harmless.
+
+**Pinning** (small requests straight to `$O/v1/messages`, with thinking off for the December snapshot, unless said otherwise):
+
+| `provider.only`, with `allow_fallbacks: false` | Result |
+|---|---|
+| `stepfun/fp8`, December snapshot, streamed and not | 200, `provider: "StepFun"` |
+| `stepfun/fp8`, October snapshot | 200, `provider: "StepFun"` |
+| `deepinfra/fp8` | 200, `provider: "DeepInfra"` |
+| `stepfun/fp4`, which StepFun doesn't serve | 404 "No allowed providers are available", though dozens of others serve the model |
+| `anthropic`, which doesn't serve this model | the same 404 |
+| `stepfun/fp4`, through Claude Code | stops in under a second, exit 1, nothing changed, nothing charged |
+
+An upstream that is pinned correctly but is down at that moment was not seen. The response names the upstream but not its quantization, so the 8-bit part rests on the request.
+
+**Reading the numbers** from `stream.jsonl`, one JSON object a line:
+
+- **Turns**: `num_turns` in the last line, whose `type` is `result`.
+- **Upstream and model id**: `event.message.provider` and `event.message.model` in each `stream_event` line whose `event.type` is `message_start`. Check every one, not only the first.
+- **Tokens and cost**: `event.usage` in each `stream_event` line whose `event.type` is `message_delta`; add up `cost`, `input_tokens`, `cache_read_input_tokens` and `output_tokens`. These lines need `--include-partial-messages`.
+- **Never use `total_cost_usd`**, or `--max-budget-usd`, which presumably goes by the same estimate (not tested). Claude Code doesn't know this model's price and said $0.111 for a run that cost $0.00135, 82 times the real cost.
+- **A refused route**: the `result` line has `is_error: true`, `terminal_reason: "api_error"` and `api_error_status: 404`, but `subtype` still says `success`. Its text blames the model's name. File this as "ours".
+
+**The network.** The policy was `{"rules":[{"domain":"*","action":"deny"}]}`. `api.anthropic.com`, `openrouter.ai` and `api.github.com` did not resolve, and the job needed no host allowed. The gateway at `sprite.internal` stays reachable.
+
+**GitHub.** From the same Sprite, GitHub and Deepgram through the gateway both answered 403, "sprite name must start with 'perch'", and the connector list showed them as restricted. No key or token was in its environment.
+
+**Still to fix before a perch can work.** That message shows the two connectors are limited to Sprites whose *name starts with* `perch`, not to the *label* `perch`. By that rule a Sprite named `canary-perch` is refused too. The Owner needs to clear the name prefix and enter `perch` as a label. Then check the 403 again from a cage. Whether label access works, and whether a fork of the cage keeps the same access, are untested.
 
 ### Item 6: repository contents through the GitHub connector
 
@@ -566,7 +631,7 @@ fly sprites grants create <grant> -o <org> --service <service> --source-label <c
 
 The cage, with its network denied, fetched `http://<service>--<perch>.sprite.internal/parent.tgz`: 526 KB in 0.07 s. Its tree hash was exactly git's after unpacking, and again after applying the patch. Before the grant the same request failed; with no login from the internet the service answered 302. The tarball has no `.git` folder, history or credential in it.
 
-**The cage could still reach GitHub during this proof**, though the hand-over didn't use it. The connector was still open to every Sprite, so the cage's `GET /user` through it got 200 even with its network denied. Denying the network doesn't close a connector; limiting GitHub to the label `perch` should, and that is still waiting for the Owner (item 3). That limit, and the perch reading GitHub under it, are untested.
+**The cage could still reach GitHub during this proof**, though the hand-over didn't use it. The connector was still open to every Sprite, so the cage's `GET /user` through it got 200 even with its network denied. Denying the network doesn't close a connector; limiting GitHub does: later that day a cage got 403 (item 3). The perch reading GitHub under a limit is untested.
 
 **For the tickets that build on this**
 

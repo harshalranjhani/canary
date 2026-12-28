@@ -4,29 +4,17 @@
 
 **Blocked by:** 01 (Connect the connectors)
 
-**Status:** needs-human
+**Status:** done
 
-The Cage can reach GitHub: the GitHub connector is open to every Sprite, and only the Owner can limit it, in the dashboard.
+Done on 28 December 2026. Claude Code works through the OpenRouter connector and is the agent version one ships with. The settings, measurements and limits are in spec.md under "Items 1, 3, 4, 5 and 11". Real model calls cost $0.0027 in all.
 
-Needed from the Owner before this ticket can run (each connector is under Sprites, Connectors in the Fly dashboard):
+For the Owner, before any ticket that needs GitHub or Deepgram on a Sprite named `canary-…`: both connectors are limited to the *name prefix* `perch`, not the *label* `perch`, so such a Sprite is refused. In the Fly dashboard, clear the name prefix and enter `perch` as a label. The OpenRouter key's limit is $5 a month, resetting on 1 January 2027, not $3 in total; lower it or say that $5 is fine.
 
-1. **GitHub**: turn off access for all Sprites and allow only the label `perch`. The name prefix `canary-` is not enough, because the Cage's name starts with it too.
-2. **Deepgram**: the same, since the Cage may hold only the connector for the model under test.
-
-Worth doing at the same time, but not blocking:
-
-1. **OpenRouter**: limit it to the name prefix `canary-`. It works as it is, so this can wait.
-2. **The OpenRouter key's limit**: it is $5 a month and resets on 1 January 2027, not $3 in total. Lower it, or say that $5 is fine.
-
-Once GitHub and Deepgram are limited, any Sprite that needs GitHub or Deepgram must carry the label `perch`, including the ones made for tickets 05 and 19.
-
-Checked on 28 December 2026 from a Sprite named `canary-t04-cage` with only the label `t04`, now destroyed: the connector list showed GitHub, OpenRouter and Deepgram all with `allow_all: true`, and GitHub answered `GET /user` with 200. The GitHub connector's scopes are `read:org,repo`, which can write. No agent was started, because one running with permissions off could have reached the Owner's repositories. No model call was made and nothing was spent.
-
-- [ ] Claude Code, pointed at the OpenRouter connector's gateway, completes a small job unattended with no real key present; or it is shown not to, and Codex is tried the same way
-- [ ] A request through the connector names one upstream provider with fallbacks off, fails rather than being answered elsewhere when that upstream can't serve it, and the response reports which upstream answered
-- [ ] The same job completes with the Cage's network denied, or the hosts it must be allowed are listed
-- [ ] Turns, tokens, cost, and the model id and upstream provider the API reported are read from the agent's output
-- [ ] The Cage has no GitHub connector and a request to GitHub from it fails
-- [ ] The model is `deepseek/deepseek-v4.1-flash-1214` pinned to the upstream spec.md names for the Current Arm; if that upstream can't be pinned, another serving both snapshots at one quantization is chosen and spec.md is updated
-- [ ] The exact settings that made it work are recorded so a later ticket can reuse them
-- [ ] spec.md's items 1, 3, 4, 5 and 11 are marked proven or failed, with the findings and the date; the spec says which agent version one ships with, or that the Bare Arm is version one
+- [x] Claude Code, pointed at the OpenRouter connector's gateway, completes a small job unattended with no real key present; or it is shown not to, and Codex is tried the same way
+- [x] A request through the connector names one upstream provider with fallbacks off, fails rather than being answered elsewhere when that upstream can't serve it, and the response reports which upstream answered
+- [x] The same job completes with the Cage's network denied, or the hosts it must be allowed are listed
+- [x] Turns, tokens, cost, and the model id and upstream provider the API reported are read from the agent's output
+- [x] The Cage has no GitHub connector and a request to GitHub from it fails
+- [x] The model is `deepseek/deepseek-v4.1-flash-1214` pinned to the upstream spec.md names for the Current Arm; if that upstream can't be pinned, another serving both snapshots at one quantization is chosen and spec.md is updated
+- [x] The exact settings that made it work are recorded so a later ticket can reuse them
+- [x] spec.md's items 1, 3, 4, 5 and 11 are marked proven or failed, with the findings and the date; the spec says which agent version one ships with, or that the Bare Arm is version one
