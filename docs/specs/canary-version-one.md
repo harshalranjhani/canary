@@ -97,7 +97,7 @@ There is no hosted service. Each Owner has their own Canary; ours, made public, 
 55. As a Visitor, I want clicking a square to open that Run in a side drawer, so that I can read the evidence without leaving the page.
 56. As a Visitor, I want a table comparing the Arms by pass rate, median time and median cost, so that I can see which does better on this code.
 57. As a Visitor, I want each Arm shown as what it is, such as "Claude Code 2.1.286 · claude-opus-5-6", so that I don't need to learn Canary's words.
-58. As a Visitor, I want to read what is measured, through which door (API), and how it is kept honest, so that I can judge the claim.
+58. As a Visitor, I want to read what is measured, through which Door, and how it is kept honest, so that I can judge the claim.
 59. As a Visitor, I want a table of what Canary needs from Sprites and what Sprites give, so that I can see why it runs there.
 60. As a Visitor on a phone, I want the first screen and the drill to work fully, so that I can follow a link from a social post.
 61. As a Visitor, I want the page to follow my system's light or dark setting, so that it's comfortable to read.
@@ -132,13 +132,14 @@ There is no hosted service. Each Owner has their own Canary; ours, made public, 
 
 ### Doors
 
-78. As an Owner who uses OpenRouter, I want to connect it through Fly's Custom API connector and use it as an Arm's Door, so that Canary measures the way I actually reach the model.
+78. As an Owner, I want to connect OpenRouter once in the Fly dashboard and have it be the Door for my Arms, Canary's own agent and Try a model, so that one connector is all the model access Canary needs.
 79. As an Owner, I want my router key held by Fly like any other connector's, so that it never sits in the Cage.
 80. As an Owner, I want a router Arm pinned to one upstream provider with fallbacks off, so that a change in results isn't the router quietly sending my request somewhere else.
 81. As an Owner, I want a Run to fail as "ours" when the router can't serve the pinned provider, so that another provider's answer is never counted.
 82. As an Owner, I want the upstream provider and model id each response reported kept with the Run, and a change in either shown, so that I can see when the route moved.
-83. As a Visitor, I want every Arm shown with its Door, such as "via OpenRouter", so that I'm not misled about what was measured.
-84. As an Owner, I want Try a model to offer the models my router Door reaches, so that I can try many models through one connector.
+83. As an Owner, I want to connect a provider's own connector as well and have the same model through it count as a separate Arm, so that I can measure with nothing between the request and the model.
+84. As a Visitor, I want every Arm shown with its Door, such as "via OpenRouter", so that I'm not misled about what was measured.
+85. As an Owner, I want Try a model to offer the models my router Door reaches, so that I can try many models through one connector.
 
 ## Implementation Decisions
 
@@ -175,7 +176,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 - Runs with the cause "ours" are excluded from the rate and listed apart.
 - Drill Runs are stored apart from real Runs and never enter a Baseline or a verdict.
 - Canary's own agent uses one fixed model, the same every Night.
-- Every Arm has a Door. The default is the provider's own connector. A router such as OpenRouter is allowed only through the Custom API connector, and only pinned to one upstream provider with fallbacks off; a request the router can't serve that way fails as "ours". The upstream provider and model id each response reports are stored with the Run, and the Door is shown wherever the Arm is.
+- Every Arm has a Door. The default is OpenRouter, through Fly's OpenRouter connector; a provider's own connector is a direct Door the Owner may add. A router Door is used only pinned to one upstream provider with fallbacks off; a request the router can't serve that way fails as "ours". Canary's own agent is pinned the same way. The upstream provider and model id each response reports are stored with the Run, and the Door is shown wherever the Arm is.
 - For a private repository, the public page service never returns request text, transcripts, diffs or test output. This is enforced where the response is built, not hidden in the browser.
 - Canary only reads the Owner's repositories. It never pushes, opens pull requests or writes to them.
 
@@ -224,12 +225,12 @@ There is no prior art in this repository; these are its first tests. Bun's built
 - A hosted service, accounts, or any shared data between Canaries.
 - Typed tasks, tasks outside code, and agents working on live apps through MCP.
 - A second lane (a forked Cage so two Arms run at once).
-- The Latest and Bare kinds of Arm. Bare remains the fallback if coding agents won't run through the connector gateway.
+- The Latest and Bare kinds of Arm. If Claude Code won't run through the OpenRouter connector, Codex is tried next; Bare remains the last fallback.
 - The dated log repository, and push or email messages.
 - Coding agents from other vendors beyond what the Owner's connectors make trivial.
 - An update mechanism other than running the install again.
 - Ranking models for anyone but the Owner. Public leaderboards and fixed public benchmarks.
-- Measuring a subscription; version one measures API Doors (direct, or a router through the Custom API connector) and says which.
+- Measuring a subscription; version one measures API Doors (OpenRouter by default, or a provider's own connector) and says which.
 - Unpinned router Arms, where the router chooses the upstream.
 - A separate marketing site.
 - Refusal probes and a weekly summary.
@@ -239,11 +240,11 @@ There is no prior art in this repository; these are its first tests. Bun's built
 - **Deadline.** Submissions close at 13:30 IST on Saturday 2 January 2027. Everything must be written during Hack-mas, in this repository, with no code from elsewhere.
 - **Cut order if time runs short**: Try a model; adding a second repository; other vendors' agents; the outcomes-only view (a Canary on a private repository then simply can't be made public); live proof in setup; the Song. Never cut: proving Tasks, the restore before every Run, the statistics, the drill, the install script.
 - **Demo repositories.** A first count of the Owner's public repositories found few commits that changed code and tests together (13, 6, 5 and 4 in the best four). Ten proven Tasks may need two repositories, or one small open-source project added and named on the page.
-- **Observed on real Sprites on 27 December.** These are not yet written into spec.md:
-  - OpenRouter is not listed by name among the 136 providers in the connector catalogue. Anthropic, OpenAI, Gemini, Claude (linked billing), Deepgram and GitHub are. The Sprite's own documentation describes a Custom API connector that takes a base URL and the name of an auth header, which should reach OpenRouter or any OpenAI-compatible endpoint; not tried.
+- **Observed on 27 and 28 December.** These are not yet all written into spec.md:
+  - The dashboard has an OpenRouter connector that takes an API key (seen 28 December; an earlier search of the catalogue missed it). Nothing has been sent through it yet. A connector is given to Sprites by name prefix or labels, and reaches none if both are left empty; the prefix `canary-` covers Canary's Sprites.
   - A Perch with label-based grants could exec into the Cage from inside, with no API token. Grants for restore and checkpoint were accepted, but restoring and checkpointing through them has not been tested.
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
   - A Sprite idles 30 seconds after its last connection, and background processes are stopped then. A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
-- **Still unproven**, and deciding the design: the Custom API connector reaching OpenRouter with a pinned upstream, and whether Claude Code can use that Door at all; a coding agent running unattended through a model connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; repository contents through the GitHub connector; Deepgram text-to-speech through its connector; how the Owner's "Make public" switch reaches the outside act it needs.
-- No connectors are connected on the account yet. That is a dashboard step only the Owner can do.
+- **Still unproven**, and deciding the design: a pinned upstream through the OpenRouter connector, and whether Claude Code can use that Door at all; a coding agent running unattended through the connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; repository contents through the GitHub connector; Deepgram text-to-speech through its connector; how the Owner's "Make public" switch reaches the outside act it needs.
+- No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.

@@ -68,7 +68,7 @@ On the form and on the page Canary is described as a personal agent that watches
 ### Connectors used
 
 - **GitHub**: reads the Owner's repositories.
-- **A model provider**: the agent under test, and Canary's own agent.
+- **OpenRouter**: the agent under test, and Canary's own agent.
 - **Deepgram**: the canary sings the morning report.
 
 Only connectors Canary needs. None is added for its own sake.
@@ -87,7 +87,7 @@ That developer is the **Owner** of their Canary. Anyone else looking at a Canary
 - Which commits to use as tasks, or "take the best ten".
 - Which arms to compare (default: the current model and the one before it, both through Claude Code).
 - A nightly budget (default $5) and a time for the nightly run.
-- Connectors in their Fly dashboard: GitHub, at least one model provider, and optionally Deepgram.
+- Connectors in their Fly dashboard: GitHub, OpenRouter (or a model provider's own connector), and optionally Deepgram.
 
 **What it gives back**
 
@@ -106,8 +106,8 @@ Three separate uses, kept apart on purpose:
 
 | Use | Where | Which model | Through |
 |---|---|---|---|
-| **The agent under test** | The cage | Whatever the arm says | The arm's door: that provider's own connector, or a Custom API connector for a router |
-| **Canary's own agent**: picks candidate commits, tidies a request, works out how to install and test a repository, files each failure under a cause, writes the morning sentence | The perch | One fixed model, the same every night | A model connector |
+| **The agent under test** | The cage | Whatever the arm says | The arm's door: the OpenRouter connector by default, or a provider's own connector |
+| **Canary's own agent**: picks candidate commits, tidies a request, works out how to install and test a repository, files each failure under a cause, writes the morning sentence | The perch | One fixed model, the same every night | The OpenRouter connector, pinned to one upstream |
 | **The Song** | The perch | Deepgram text-to-speech | The Deepgram connector |
 
 Passing or failing is never decided by a model: it is the test command's exit. Canary's own agent only chooses, explains and describes. The statistics are plain arithmetic.
@@ -116,20 +116,20 @@ Passing or failing is never decided by a model: it is the test command's exit. C
 
 A **door** is the way a model is reached: the provider's own API, a router such as OpenRouter, or a subscription. The same model can behave differently through different doors, so the door is part of the arm and is shown wherever the arm is.
 
-By default an arm goes through the provider's own connector (Anthropic, OpenAI, Google). That is the cleanest measurement: nothing sits between the request and the model.
+Version one's default door is **OpenRouter**, through Fly's own OpenRouter connector: the Owner gives Fly their OpenRouter key in the dashboard and says which Sprites may use it, and the key stays with Fly. One connector reaches every model OpenRouter carries, so the arms, Canary's own agent and Try a model all need only this one. The connector was seen in the dashboard on 28 December 2026; nothing has been sent through it yet.
 
-OpenRouter, or any endpoint that speaks the OpenAI API, is allowed through the **Custom API connector**: the Owner gives Fly the base URL and the auth header in the dashboard, and the key stays with Fly like any other connector's. OpenRouter is not in the catalogue by name; the Custom API connector is described in the Sprite's own documentation and has not been tried.
-
-A router may send the same request to different upstream hosts on different nights, which is the kind of unseen change Canary exists to rule out. So an arm through a router follows four rules:
+A router may send the same request to different upstream hosts on different nights, which is the kind of unseen change Canary exists to rule out. So every arm through a router follows four rules:
 
 1. **Pinned.** The request names one upstream provider and turns fallbacks off. If the router can't honour that, the run fails as "ours" rather than being answered by someone else.
 2. **Recorded.** The upstream provider and model id reported in each response are kept with the run. A change in either is shown on the page.
-3. **Labelled.** The arm is shown with its door, for example "Codex 0.159.2 · claude-opus-5-6 · via OpenRouter". It is never presented as the direct door.
+3. **Labelled.** The arm is shown with its door, for example "Claude Code 2.1.286 · claude-opus-5-6 · via OpenRouter". It is never presented as the direct door.
 4. **Compared with itself.** Its baseline is its own earlier runs. Beside a direct arm in the Compared table, the difference in door is visible.
 
-With those, a router arm is a fair thing to measure, and for an Owner who uses OpenRouter day to day it is the right one: it is the door they actually use. It also lets Try a model reach many models through one connector.
+With those, a router arm is a fair thing to measure, and for an Owner who uses OpenRouter day to day it is the right one: it is the door they actually use.
 
-Which coding agents can use it: an agent that speaks the OpenAI API (Codex, or the Bare arm). Claude Code speaks Anthropic's API; whether it can be pointed at OpenRouter is unproven. Canary's own agent may use a router door too, since all it needs is one fixed model.
+An Owner who would rather have nothing between the request and the model can connect a provider's own connector (Anthropic, OpenAI, Google) as well, or instead. That is a direct door. The same model through both doors is two arms.
+
+Which coding agents can use OpenRouter is unproven. Claude Code speaks Anthropic's API, so it needs OpenRouter to answer in that format through the connector. If it won't, the order is: Codex, which speaks the OpenAI API; then the Bare arm. Canary's own agent only needs one fixed model through the same connector, pinned the same way.
 
 ## Getting your own Canary
 
@@ -152,7 +152,7 @@ A private service is behind Fly's own login, for the organisation's admins. So t
 
 One screen, four steps that reveal in order, each with a default already chosen:
 
-1. **Connect**: GitHub, a model provider and Deepgram, each shown as connected or missing, with a link to the dashboard page that connects it. Connectors can only be set up from the dashboard. Deepgram is optional; without it the canary has no Song.
+1. **Connect**: GitHub, OpenRouter (or a model provider's own connector) and Deepgram, each shown as connected or missing, with a link to the dashboard page that connects it. Connectors can only be set up from the dashboard. Deepgram is optional; without it the canary has no Song.
 2. **Repository**: pick one from the Owner's GitHub repositories.
 3. **Tasks**: the candidate commits with a one-line reason each, the best ten ticked, and the proof running live beside them.
 4. **Start**: shows the cost before anything is spent ("First comparison: about $6. Then up to $5 a night."), both figures editable. Then it builds the cage and runs two arms on the proven tasks straight away.
@@ -311,13 +311,14 @@ Checked on the account on 27 December 2026. The connector catalogue listed 136 p
 - **Anthropic** (API key), **OpenAI** (API key), **Google Gemini** (API key), Bedrock, Cerebras and others,
 - **Claude (linked billing)**: "Bill a Sprite's Claude API requests to your own Claude organization". This is API billing, not a Max or Pro subscription,
 - **Deepgram**: prerecorded speech recognition and text-to-speech,
-- **GitHub** (OAuth, scopes `repo` and `read:org`).
+- **GitHub** (OAuth, scopes `repo` and `read:org`),
+- **OpenRouter** (API key), seen in the dashboard on 28 December; the first search of the catalogue missed it.
 
 Fly's site also lists a **Codex (ChatGPT subscription)** connector, but it was not offered on this account that day; the catalogue says providers vary by organization during rollout.
 
-So version one measures the API door, and says so on the page. A subscription lane may behave differently from the API. If the Codex subscription connector appears, it becomes an arm.
+So version one measures API doors, OpenRouter by default, and says which on the page. A subscription lane may behave differently from the API. If the Codex subscription connector appears, it becomes an arm.
 
-No connector was connected on the account yet. Connecting them is a dashboard step for the owner.
+No connector was connected on the account on 27 December. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix or by labels; with both left empty it reaches no Sprite. Canary's Sprites are all named `canary-…`, so the prefix `canary-` covers them.
 
 ### The coding agents
 
@@ -424,8 +425,8 @@ Three things, and nothing else above the fold:
 ### Below it
 
 - **The evidence**, as one unit: pass rate by night for each arm with the baseline as a band, and under it the grid, tasks down and nights across, a square per run coloured by outcome.
-- **Compared**: a small table of pass rate, median time and median cost. Each arm is shown as what it is ("Claude Code 2.1.286 · claude-opus-5-6"); the word "arm" doesn't appear on the page.
-- **How it works, and how it's kept honest**: the Sprites table below, what is measured, which door (API), tonight's budget, and how many nights a change would take to confirm.
+- **Compared**: a small table of pass rate, median time and median cost. Each arm is shown as what it is, with its door ("Claude Code 2.1.286 · claude-opus-5-6 · via OpenRouter"); the word "arm" doesn't appear on the page.
+- **How it works, and how it's kept honest**: the Sprites table below, what is measured, through which door, tonight's budget, and how many nights a change would take to confirm.
 
 Clicking a square opens that run in a side drawer: the request, the transcript, the diff, the test output and the cause. The Visitor never leaves the page.
 
@@ -504,7 +505,7 @@ canary/
 
 None of these has been tested. Any one failing changes the design, so they come before any real building.
 
-1. **A coding agent runs unattended through a model connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, the Bare arm becomes version one.
+1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one.
 2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling.
 3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub.
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable.
@@ -514,7 +515,7 @@ None of these has been tested. Any one failing changes the design, so they come 
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install.
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
-11. **OpenRouter through the Custom API connector**: that the connector can send the `Authorization: Bearer` header OpenRouter expects, that a request can pin one upstream provider with fallbacks off, and that the response reports which upstream answered. If any fails, router arms are dropped and direct connectors remain.
+11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door.
 
 ## Build plan
 
@@ -586,7 +587,7 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 
 | Risk | What to do |
 |---|---|
-| Agents won't run unattended through the gateway | Ship the Bare arm |
+| Agents won't run unattended through the gateway | Try Codex, then ship the Bare arm |
 | Results too noisy with few tasks | Repeats, the 10-point floor, honest "nights to confirm" |
 | Model cost | Nightly budget, rotation, small quick tasks for the drill |
 | A repository that's hard to install | Start with two or three small well-tested ones; let the agent write `canary.yml` |

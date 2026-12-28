@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] Connect shows GitHub, a model provider and Deepgram as connected or missing, each with a link to the dashboard page that connects it, and notices a new connection without a restart
+- [ ] Connect shows GitHub, OpenRouter (or a model provider's own connector) and Deepgram as connected or missing, each with a link to the dashboard page that connects it, and notices a new connection without a restart
 - [ ] Deepgram is optional and setup can finish without it
 - [ ] Repository lets the Owner pick one of their GitHub repositories
 - [ ] Tasks lists the candidates with their reasons, the best ten ticked, and shows proof running live beside them
