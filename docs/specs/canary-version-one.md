@@ -157,7 +157,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 
 - **Task maker.** Given a repository, returns candidate commits with a reason each; given a chosen commit, returns a Task (start state, request with the original kept, check, target tests). Candidate rules: at least one test file and one non-test file changed, under 200 changed lines outside tests, at most 8 files, and a message or linked issue that says what was wanted.
 - **Prover.** Given a Task, runs it three times in two states with no model, and returns proven or rejected with a reason.
-- **Cage driver.** The only module that talks to the Cage. Its interface is: build and checkpoint, restore, start a job, read a job's result. It hides the ten-minute exec limit by starting the job in the background and polling for a result file, and holds the Cage awake while a job runs.
+- **Cage driver.** The only module that talks to the Cage. Its interface is: build and checkpoint, restore, start a job, read a job's result. It hides the ten-minute exec limit by starting the job in the background and polling for a result file, and holds the Cage awake while a job runs. It wakes the Cage before restoring it, and takes a command's exit status from the JSON answer (spec.md, item 2).
 - **Runner.** Given a Task and an Arm, produces a Run: restore, place the start state, start the agent unattended with limits on time and turns, copy the commit's tests in, run the check, collect the outcome, the artifacts and the numbers.
 - **Night planner.** Given the Tasks, the Arms and the budget, decides which Runs happen tonight, rotating Tasks to stay inside the budget and running the full set weekly.
 - **Cause reader.** Given a failed Run's artifacts, files it under exactly one cause. Environment failures ("ours") are decided from the evidence of the environment, not by a model.
@@ -243,9 +243,9 @@ There is no prior art in this repository; these are its first tests. Bun's built
 - **Demo repositories.** A first count of the Owner's public repositories found few commits that changed code and tests together (13, 6, 5 and 4 in the best four). Ten proven Tasks may need two repositories, or one small open-source project added and named on the page.
 - **Observed on 27 and 28 December.** These are not yet all written into spec.md:
   - The dashboard has an OpenRouter connector that takes an API key (seen 28 December; an earlier search of the catalogue missed it). Claude Code runs through it, pinned to one upstream, with the Cage's network denied (proven 28 December; settings in spec.md). A connector is given to Sprites by name prefix or labels. The prefix `canary-` suits OpenRouter; GitHub and Deepgram need the label `perch`, because the Cage's name starts with `canary-` too.
-  - A Perch with label-based grants could exec into the Cage from inside, with no API token. Grants for restore and checkpoint were accepted, but restoring and checkpointing through them has not been tested.
+  - A Perch with label-based grants could exec into the Cage from inside, with no API token. It could checkpoint and restore the Cage the same way (proven 28 December; spec.md, item 2). A sleeping Cage must be woken with an exec before it is restored.
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
-  - A Sprite idles 30 seconds after its last connection, and background processes are stopped then. A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
+  - A Sprite idles 30 seconds after its last connection, and its background processes are paused until something wakes it (spec.md, item 2). A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
 - **Still unproven**, and deciding the design: connector access by label; Deepgram text-to-speech through its connector.
 - No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.

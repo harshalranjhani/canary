@@ -292,11 +292,16 @@ The thing being measured runs code it wrote itself, unattended, with every permi
 Service grants can cover platform capabilities by label: `sprite.restore`, `sprite.exec`, `sprite.fork`, `sprite.destroy`, `sprite.checkpoint`. The perch holds `sprite.restore`, `sprite.exec` and `sprite.checkpoint` for Sprites labelled `cage`, and uses them from inside with no API token:
 
 ```sh
+sprite-env sprite exec canary-cage --no-stream -- sprite-env keep-awake --for 1h
 sprite-env sprite restore canary-cage <checkpoint>
-sprite-env sprite exec canary-cage --timeout-ms 600000 -- /bin/sh -lc '…'
+sprite-env sprite exec canary-cage --no-stream -- sh -c \
+  'sprite-env keep-awake --for 1h; setsid nohup sh ~/job.sh >/dev/null 2>&1 </dev/null &'
+sprite-env sprite exec canary-cage --no-stream -- cat /home/sprite/result.json
 ```
 
-**An exec lasts at most 10 minutes** (`timeout_ms` at most 600000). A coding task can take longer, so a run is started as a background job inside the cage and the perch polls for its result file with short execs. Keep-awake holds (at most an hour per call, renewable) keep the cage running while it works.
+**The exec comes before the restore on purpose.** A restore doesn't wake a sleeping cage: it is refused, and the cage is then unusable for about two minutes. See [Item 2](#item-2-the-perch-drives-the-cage), which also says how to read an exec's result.
+
+**An exec lasts at most 10 minutes** (`timeout_ms` at most 600000). A coding task can take longer, so a run is started as a background job inside the cage and the perch polls for its result file with short execs. A keep-awake hold (at most an hour per call, renewable) keeps the cage running while it works; without one the job is paused about 30 seconds after the last exec.
 
 ### Getting a repository into the cage without giving it GitHub
 
@@ -511,7 +516,7 @@ canary/
 None of these has been proven unless its entry says so. Any one failing changes the design, so they come before any real building.
 
 1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one. **Proven on 28 December 2026** with Claude Code, which version one ships with; see [below](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
-2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling.
+2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling. **Proven on 28 December 2026**; see [Item 2](#item-2-the-perch-drives-the-cage).
 3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half is not**: all three were set by name prefix (`canary` for OpenRouter), and the one on GitHub and Deepgram would refuse `canary-perch` too. Labels and forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable. **Proven on 28 December 2026**: every host denied and none needed. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
@@ -586,6 +591,54 @@ An upstream that is pinned correctly but is down at that moment was not seen. Th
 **GitHub.** From the same Sprite, GitHub and Deepgram through the gateway both answered 403, "sprite name must start with 'perch'", and the connector list showed them as restricted. No key or token was in its environment.
 
 **Still to fix before a perch can work.** That message shows the two connectors are limited to Sprites whose *name starts with* `perch`, not to the *label* `perch`. By that rule a Sprite named `canary-perch` is refused too. The Owner needs to clear the name prefix and enter `perch` as a label. Then check the 403 again from a cage. Whether label access works, and whether a fork of the cage keeps the same access, are untested.
+
+### Item 2: the perch drives the cage
+
+Proven on 28 December 2026 on real Sprites (since destroyed): one perch and two cages, made twice. No API token was given to any of them.
+
+**Grants.** Three, one each for `sprite.exec`, `sprite.restore` and `sprite.checkpoint`, from a perch label to a cage label:
+
+```sh
+fly sprites create <perch> -o <org> --label <perch label> --skip-console
+fly sprites create <cage> -o <org> --label <cage label> --skip-console
+for a in exec restore checkpoint; do
+  fly sprites grants create <grant>-$a -o <org> --service sprite.$a --source-label <perch label> --target-label <cage label>
+done
+```
+
+They worked from inside the perch straight away. A second Sprite created later with the cage label could be exec'd into, checkpointed and restored without touching the grants. An exec aimed at a Sprite without the cage label (the perch itself) got `403 forbidden`.
+
+**What was measured**, from inside the perch:
+
+| Action | Time |
+|---|---|
+| Exec into a cage that is awake | 14 to 25 ms |
+| Exec that wakes a sleeping cage | 1.4 to 1.7 s; 3.3 s after a cold stop (tried once) |
+| Checkpoint | 0.4 to 0.6 s; 1.6 s when it had to wake the cage |
+| Restore | 1.1 to 1.8 s over 8 restores |
+| First exec after a restore | 0.1 to 0.5 s |
+
+These cages were nearly empty. A cage holding a repository and its dependencies may take longer.
+
+**Rules for the Cage driver:**
+
+1. **Wake the cage, then restore.** Restoring a sleeping cage failed with `409 sprite_not_running` both times it was tried, and left the cage in state `failed`: the next exec timed out after 40 s with a 502, and the platform restarted the cage 103 and 115 s after the restore. An exec that sets a keep-awake hold, then the restore, worked all four times, once with a network policy on the cage. A checkpoint does wake a sleeping cage.
+2. **Read `exit_status` from the JSON.** `sprite-env sprite exec` exits 0 even when the command in the cage failed (tried with 7) or timed out. A timeout is reported as `"type":"error"` with the code `exec_timeout`. With `--no-stream` the answer is one JSON object with `exit_status`, `stdout`, `stderr` and `truncated`.
+3. **Name checkpoints afresh.** The caller names them, and using a name again gets `409 checkpoint_already_exists`. A checkpoint that answers with a 502 may still have been made: one tried while the cage was `failed` was. A restore takes the name the caller gave, not the long `cp:…` id in the answer.
+4. **Start a run's job detached, under a hold**, and have it write its result to a temporary file and rename it, so a result file is always complete:
+
+```sh
+sprite-env sprite exec <cage> --no-stream -- sh -c \
+  'sprite-env keep-awake --for 15m; setsid nohup sh ~/job.sh >/dev/null 2>&1 </dev/null &'
+```
+
+**Long jobs.** A job of 660 s under a 15-minute hold, in a cage nobody connected to until it had ended, ran without a pause, and its result was read afterwards. That is past both the 30 s idle timeout and the 10-minute exec limit. A 70 s job was also polled for its result file every 10 seconds while it ran, and the file appeared only once the job had ended.
+
+**Without a hold** the job is paused, not killed. The cage idled after about 32 s and kept the job in memory; its process was still there at the next exec. In a second cage, whose network policy allowed only package registries, a 50 s job was followed to the end: it lost 17 s, carried on when woken, and finished. The clock goes on while the job is paused, so a run's time and any time limit would be wrong: hold the cage for every run.
+
+**Across a restore.** A hold survives, with the same end time, and still works: a 60 s job started after a restore ran through on the hold set before it. Running jobs don't survive: the cage reboots, and files changed since the checkpoint go back. So a restore also clears away whatever the last run left running, but the driver should set a new hold for each run rather than trust what is left of the old one. The cage's network policy also still applied after a restore.
+
+**Not tested**: a long job under a hold in a cage with a network policy. The hold was accepted there, but no job was run past the idle timeout on it. Ticket 06's first real run should show it.
 
 ### Item 6: repository contents through the GitHub connector
 
@@ -785,6 +838,7 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 
 - **OpenRouter is the default door.** Fly's dashboard has its own OpenRouter connector, which an earlier search of the catalogue missed. Every arm, Canary's own agent and Try a model go through it. The Custom API connector route is dropped. A provider's own connector remains as an optional direct door.
 - **Pinning is proven earlier.** Every arm now depends on naming one upstream with fallbacks off, so that proof moved from ticket 20 to ticket 04 (item 11 under "What must be proven first").
+- **The cage is woken before it is restored.** Item 2 is proven, and showed why; see [Item 2](#item-2-the-perch-drives-the-cage).
 - **A new fallback order.** If Claude Code won't run through OpenRouter, Codex is tried before the Bare arm.
 - **Connectors reach Sprites by name prefix.** Each connector is given the prefix `canary-`; with no prefix and no labels it reaches no Sprite. Corrected later that day: see [Models and billing](#models-and-billing) for why GitHub and Deepgram need a label instead.
 - **Our own Canary watches cheap models only.** About $3 of OpenRouter credit covers the build and the demo. Its three arms, their pinned upstreams, the prices and the $0.40 nightly budget are under "What our own Canary watches".
