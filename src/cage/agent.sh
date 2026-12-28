@@ -28,5 +28,7 @@ awk "BEGIN { printf \"%.1f\", ($(date +%s%N) - $began) / 1e9 }" >"$OUT/seconds"
 # Every token arrives as its own event. Only the ones that carry numbers are kept.
 grep -v -e '"type":"content_block_' -e '"type":"message_stop"' "$HOME/stream.jsonl" >"$OUT/stream"
 
-git add -A
-git diff --cached "$start" >"$OUT/diff"
+# Git can't add everything an agent may leave, such as an empty repository inside this one. That is
+# still a change, so the diff must not come out empty.
+git add -A || { git add -u; echo "Git couldn't read all of the agent's changes." >"$OUT/diff"; }
+git diff --cached "$start" >>"$OUT/diff"

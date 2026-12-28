@@ -4,7 +4,7 @@ import type { Arm } from "./arms.ts";
 import type { NetworkRule } from "./cage.ts";
 import { isTest } from "./candidates.ts";
 import type { GitHub } from "./github.ts";
-import { ask } from "./own-agent.ts";
+import { ask, readObject } from "./own-agent.ts";
 import { copyRepository, type Copy } from "./repository-copy.ts";
 import { doJob, TESTS_SECONDS, type JobPlan } from "./runner.ts";
 
@@ -101,7 +101,7 @@ class UnreadableError extends CommandsError {}
 
 function readCommands(answer: string): Commands {
   try {
-    const { install, test } = JSON.parse(answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1));
+    const { install, test } = readObject(answer);
     if (typeof install === "string" && typeof test === "string" && test.trim()) return { install: install.trim(), test: test.trim() };
   } catch {
     // Said below.

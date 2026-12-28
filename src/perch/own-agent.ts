@@ -5,6 +5,11 @@ export const OWN_AGENT = { door: CURRENT.door, model: CURRENT.model, upstream: C
 
 const { model, upstream } = OWN_AGENT;
 
+/** Reads the one JSON object in an answer, whatever was written around it. */
+export function readObject(answer: string) {
+  return JSON.parse(answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1));
+}
+
 /** Asks Canary's own agent one question and gives its answer as text. */
 export async function ask(baseUrl: string, question: string, signal: AbortSignal): Promise<string> {
   const response = await fetch(`${baseUrl}/v1/messages`, {

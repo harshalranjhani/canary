@@ -1,4 +1,5 @@
 import { parseLines } from "./agent-stream.ts";
+import { readObject } from "./own-agent.ts";
 import type { Task } from "./tasks.ts";
 
 /** Why a Run failed. A Run filed under "ours" says nothing about the Arm, so it isn't scored. */
@@ -26,10 +27,12 @@ const TRANSCRIPT_CHARACTERS = 20_000;
 
 /** Files a failed Run under one cause. The model is asked only when the facts leave two. */
 export async function readCause(run: FailedRun, askOwnAgent: (question: string) => Promise<string>): Promise<Filed> {
-  const { limit, diff, targetExit, beforeExit } = run;
+  const { task, limit, diff, targetExit, beforeExit } = run;
   // First, because an agent stopped halfway can leave the tests in any state.
   if (limit) return { cause: "ran out", note: `The agent was stopped at its limit of ${limit}.` };
-  if ([targetExit, beforeExit].some((exit) => NOT_STARTED.includes(exit)))
+  // If either set of tests could start, the test runner is there. With no older tests, only one was tried.
+  const tried = task.passedBefore.length ? [targetExit, beforeExit] : [targetExit];
+  if (tried.every((exit) => NOT_STARTED.includes(exit)))
     return { cause: "ours", note: "The test command couldn't be started." };
   if (targetExit === "0") return { cause: "broke something", note: null };
   if (diff.trim()) return { cause: "wrong fix", note: null };
@@ -37,8 +40,7 @@ export async function readCause(run: FailedRun, askOwnAgent: (question: string) 
   const question = refusedOrGaveUp(run);
   for (let i = 0; i < TRIES; i++) {
     try {
-      const answer = await askOwnAgent(question);
-      const { cause } = JSON.parse(answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1));
+      const { cause } = readObject(await askOwnAgent(question));
       if (cause === "refused" || cause === "gave up") return { cause, note: null };
     } catch {
       // Asked again, and said below.

@@ -16,15 +16,12 @@ export type AgentStream = {
   /** The agent's own word for its version, if it got as far as starting. */
   version: string | null;
   /** The status the Door gave when it, and not the agent, ended the job. */
-  refused: number | "no status" | null;
+  doorError: number | "no status" | null;
   /** Whether the agent stopped by itself or at its limit on turns, and not because it crashed or was killed. */
   ended: boolean;
   /** Whether it was its limit on turns that stopped it. */
   outOfTurns: boolean;
 };
-
-/** Ways the model itself ends an answer that the agent can report as if the Door had failed. */
-const MODEL_STOPS = ["refusal", "max_tokens"];
 
 /** Reads Claude Code's stream-json output (spec.md, items 1, 3, 4, 5 and 11). */
 export function readAgentStream(text: string): AgentStream {
@@ -33,7 +30,7 @@ export function readAgentStream(text: string): AgentStream {
   const numbers = { turns: null as number | null, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0 };
   const transcript: string[] = [];
   let version: AgentStream["version"] = null;
-  let refused: AgentStream["refused"] = null;
+  let doorError: AgentStream["doorError"] = null;
   let stopReason: string | null = null;
   let ended = false;
   let outOfTurns = false;
@@ -48,8 +45,9 @@ export function readAgentStream(text: string): AgentStream {
         outOfTurns = line.subtype === "error_max_turns";
         // `subtype` still says "success" here (spec.md, item 5).
         const status = line.api_error_status ?? null;
-        const byModel = status === null && MODEL_STOPS.includes(stopReason ?? "");
-        if (line.is_error && line.terminal_reason === "api_error" && !byModel) refused = status ?? "no status";
+        // The agent can report the model's own refusal as an API error too.
+        const byModel = status === null && stopReason === "refusal";
+        if (line.is_error && line.terminal_reason === "api_error" && !byModel) doorError = status ?? "no status";
       }
       continue;
     }
@@ -70,7 +68,7 @@ export function readAgentStream(text: string): AgentStream {
     numbers: { ...numbers, models: [...models], upstreams: [...upstreams] },
     transcript: transcript.join("\n"),
     version,
-    refused,
+    doorError,
     ended,
     outOfTurns,
   };

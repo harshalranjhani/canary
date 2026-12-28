@@ -235,11 +235,14 @@ Each failed run is filed under one cause:
 
 How a cause is settled (ticket 11), in this order. Only the last step uses a model, so most failed runs cost nothing to file:
 
-1. **ours**, from what the environment did: the restore, a job or the connection failed, something other than the arm answered, the agent crashed or was killed before its limit, or the test command couldn't be started (exit 126 or 127). A model's own refusal is not ours, even when the agent reports it as an API error. One limit: an agent that deletes the test runner itself also ends up here.
+1. **ours**, when the agent never got a fair go: the restore, a job or the connection failed, something other than the arm answered, or the agent crashed or was killed before its limit. A model's own refusal is not ours, even when the agent reports it as an API error.
 2. **ran out**: the agent was stopped at its limit on turns or time, whatever state it left the code in. A run stopped at a limit whose tests pass has still passed.
-3. **broke something**: the target tests pass and others fail.
-4. **wrong fix**: the target tests fail and the diff isn't empty.
-5. **refused** or **gave up**: nothing was changed, and Canary's own agent reads what the agent said to tell which. If it gives no usable answer in two tries, the run is filed as "gave up" with a note saying so, because stopping without a change is a fact.
+3. **ours** again, when the test command couldn't be started at all (exit 126 or 127), neither for the target tests nor for the older ones.
+4. **broke something**: the target tests pass and others fail.
+5. **wrong fix**: the target tests fail and the diff isn't empty.
+6. **refused** or **gave up**: nothing was changed, and Canary's own agent reads what the agent said to tell which. If it gives no usable answer in two tries, the run is filed as "gave up" with a note saying so, because stopping without a change is a fact.
+
+Known limits: an agent that breaks the test runner itself is filed as ours; tests killed for their memory, or a runner that is missing but exits 1, count against the agent; and any file left behind counts as a change, so a stray one makes a give-up a "wrong fix".
 
 ### 7. It decides whether anything changed
 

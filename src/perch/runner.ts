@@ -97,8 +97,8 @@ export async function attempt(run: RunPlan): Promise<Finished> {
 }
 
 /** A Run counts only if its Arm made it: that agent, that model, and that upstream for every answer. */
-function checkWhoAnswered({ numbers, version, refused }: AgentStream, arm: Arm, outputs: JobResult["outputs"]) {
-  if (refused) throw new Error(`${arm.door} refused the request (${refused}).`);
+function checkWhoAnswered({ numbers, version, doorError }: AgentStream, arm: Arm, outputs: JobResult["outputs"]) {
+  if (doorError) throw new Error(`${arm.door} refused the request (${doorError}).`);
   if (numbers.models.length === 0) throw new Error(`The agent never reached the model. ${howItEnded(outputs)}`);
   if (version !== arm.version) throw new Error(`${arm.agent} ${version} ran; the page says ${arm.version}.`);
   for (const [answered, wanted] of [
