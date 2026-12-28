@@ -4,7 +4,7 @@
 
 **Blocked by:** 13 (The page), 14 (The Owner's controls)
 
-**Status:** ready-for-agent
+**Status:** done
 
 Built on 28 December 2026 with the fake Cage and fake connectors, and tried on two real Sprites (since destroyed) with a script standing in for the coding agent. No model was called. How it works is in spec.md under "The drill". Notes for later tickets:
 
