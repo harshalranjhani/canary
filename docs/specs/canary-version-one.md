@@ -193,6 +193,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported, whether it was a drill |
 | artifacts | Per Run: transcript, diff, test output |
 | verdicts | Per Night and Arm: rates, the comparison, the state, why |
+| setups | What the Owner started at the end of setup: repository, chosen commits, limit, how far it came, its first comparison |
 | settings | Budget, whether Visitors may run the drill. The run time is kept by the schedule (spec.md, "The Owner's controls") |
 
 ### The page

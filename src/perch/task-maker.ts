@@ -6,6 +6,9 @@ import { copyRepository, type Copy } from "./repository-copy.ts";
 import type { CommitTask } from "./tasks.ts";
 import { withoutBoilerplate } from "./wording.ts";
 
+/** What the Task made from a commit is called, whether or not it has been made. */
+export const commitTaskId = (repository: string, sha: string) => `${repository.toLowerCase()}@${sha}`;
+
 /** Reads what a commit asked for and makes it a Task, or null when no commit came before it to start from. */
 export async function readTask(github: GitHub, sha: string, built: NonNullable<Repository["built"]>): Promise<CommitTask | null> {
   const commit = await github.commit(sha);
@@ -23,7 +26,7 @@ export async function readTask(github: GitHub, sha: string, built: NonNullable<R
   const original = parts.join("\n\n");
   const request = parts.map(tidy).filter(Boolean).join("\n\n") || original;
   return {
-    id: `${github.repository.toLowerCase()}@${sha}`,
+    id: commitTaskId(github.repository, sha),
     title: request.split("\n")[0]!,
     request,
     original,

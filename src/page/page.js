@@ -45,10 +45,10 @@ const nights = () => [...document.querySelectorAll(".nights")];
 for (const grid of nights()) grid.scrollLeft = grid.scrollWidth;
 
 async function refresh() {
-  if (!document.querySelector("#evidence .nights :is(.running, .waiting), #last-night.under-way, #tasks .proving, #repositories .building")) return;
+  if (!document.querySelector("#evidence .nights :is(.running, .waiting), #last-night.under-way, #tasks .proving, #repositories .building, .live")) return;
   try {
     // An open drawer gives the focus back to its square when it closes, so the square has to stay.
-    if (!drawer.open) await replaceSections();
+    if (!drawer?.open) await replaceSections();
   } catch {
     // The Perch can be out of reach for a moment; the next refresh asks again.
   }
@@ -56,12 +56,12 @@ async function refresh() {
 }
 
 async function replaceSections() {
-  const now = await load("/");
-  if (drawer.open) return;
+  const now = await load(location.href);
+  if (drawer?.open) return;
   const held = nameOf(document.activeElement);
   const troubleOpen = document.querySelector("#evidence details")?.open;
   const scrolled = nights().map((grid) => (grid.scrollLeft + grid.clientWidth >= grid.scrollWidth - 1 ? null : grid.scrollLeft));
-  for (const id of ["first", "evidence", "compared", "tasks", "repositories"]) {
+  for (const id of ["first", "evidence", "compared", "tasks", "repositories", "connect", "candidates", "start"]) {
     const [before, after] = [document.getElementById(id), now.getElementById(id)];
     // Left alone when nothing has changed, so that the song doesn't start over.
     if (before && after && before.innerHTML !== after.innerHTML) before.replaceWith(after);

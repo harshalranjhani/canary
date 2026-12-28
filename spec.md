@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, and the Owner can start one and change its budget and time.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, the Owner can start one and change its budget and time, and a new Owner is taken through setup to a first comparison.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -154,10 +154,20 @@ One screen, four steps that reveal in order, each with a default already chosen:
 
 1. **Connect**: GitHub, OpenRouter (or a model provider's own connector) and Deepgram, each shown as connected or missing, with a link to the dashboard page that connects it. Connectors can only be set up from the dashboard. Deepgram is optional; without it the canary has no Song.
 2. **Repository**: pick one from the Owner's GitHub repositories.
-3. **Tasks**: the candidate commits with a one-line reason each, the best ten ticked, and the proof running live beside them.
-4. **Start**: shows the cost before anything is spent ("First comparison: about $6. Then up to $5 a night."), both figures editable. Then it builds the cage and runs two arms on the proven tasks straight away.
+3. **Tasks**: the candidate commits with a one-line reason each, the best ten ticked. Once Start is pressed, the proof runs live beside them.
+4. **Start**: shows the cost before anything is spent ("First comparison: about $6. Then up to $5 a night."), both figures editable. Then it builds the cage, proves the tasks and runs two arms on the proven ones straight away.
 
 With the defaults accepted that is four clicks, and the Owner has a real comparison within the hour rather than waiting a week for drift.
+
+How it works (ticket 15, 28 December 2026):
+
+- **Proof comes after Start, not before.** A task can only be proven in a cage built for its repository, and building asks a model, so doing either earlier would spend money before the cost was shown. Start builds the cage, proves the ticked commits one after another beside their names, then makes the first comparison of those that were proven.
+- It is at `/setup` on the Owner service, and the Owner's copy of the page leads there until setup is done. Which steps are open is in the address, so nothing is kept until Start is pressed.
+- **Connect** needs GitHub and every door the arms and Canary's own agent use. All of those are OpenRouter for now, so a provider's own connector can't stand in for it until an arm uses one. The screen asks again every two seconds while something is missing.
+- **Repository** lists the repositories the Owner's GitHub account owns, not those of organisations it belongs to, the one pushed to last first.
+- **The first comparison** is a night of its own, between the first two arms (Current and Previous for ours), with its own limit. The limit starts as what the runs are likely to cost: ten tasks come to $0.20 at the first guess of a cent a run. What Canary's own agent spends choosing the commands isn't in it.
+- **When it stops** (the repository can't be installed or tested, none of the commits makes a fair task, a restart), the screen says why. The Owner can choose another repository, or try again: a cage already built and tasks already proven are kept.
+- Tried on one real Sprite (since destroyed) as far as the Tasks step, with no model called: all three connectors were seen, `GET $G/user/repos` listed 209 repositories in 2.5 s, and the candidates of `blurt` came in 1.4 s. Start has only been tried with a stand-in for the cage and the model.
 
 ### What a Visitor can see
 
@@ -572,6 +582,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
+| `setups` | What the Owner started at the end of setup: repository, chosen commits, limit, how far it came, its first comparison |
 | `settings` | Budget, whether Visitors may run the drill. The run time is kept by the schedule |
 
 ## The repository

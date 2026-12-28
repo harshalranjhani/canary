@@ -41,17 +41,16 @@ export function tempRecords() {
 /** What Canary's own agent answers, in order, and which upstream answers for it. */
 type Proposals = { answers: object[]; upstream?: string; asked: string[] };
 
-type Connected = {
+/** What the Owner has connected in their dashboard. A test can change it while the Perch runs. */
+type Connectors = {
   openrouter: boolean;
-  proposals: Proposals;
-  repository?: Repository;
   github: "connected" | "missing" | "restricted";
   /** "failing" when it is connected and answers with an error. */
   deepgram: "connected" | "missing" | "failing";
 };
 
 /** The platform's connector gateway, and what is behind it. The fake Deepgram's audio is the words it was given. */
-function fakeGateway({ openrouter, proposals, repository, github, deepgram }: Connected) {
+function fakeGateway(connectors: Connectors, proposals: Proposals, repository?: Repository) {
   const hub = repository && fakeGitHub(repository);
   if (hub) cleanups.push(hub.remove);
   const server = Bun.serve({
@@ -68,17 +67,18 @@ function fakeGateway({ openrouter, proposals, repository, github, deepgram }: Co
         return Response.json({ model, provider: proposals.upstream ?? "StepFun", content: [{ type: "text", text }] });
       }
       if (pathname === "/deepgram/v1/speak") {
-        if (deepgram === "failing") return Response.json({ err_msg: "out of credit" }, { status: 402 });
+        if (connectors.deepgram === "failing") return Response.json({ err_msg: "out of credit" }, { status: 402 });
         if (!searchParams.get("model")) return Response.json({ err_msg: "no voice" }, { status: 400 });
         return new Response(((await request.json()) as { text: string }).text, { headers: { "content-type": "audio/mpeg" } });
       }
-      const connections = [
-        openrouter && { provider: "openrouter", gateway_base_url: `${origin}/openrouter` },
-        github === "connected" && { provider: "github", gateway_base_url: `${origin}/github` },
-        deepgram !== "missing" && { provider: "deepgram", gateway_base_url: `${origin}/deepgram` },
-      ];
+      const { openrouter, github, deepgram } = connectors;
+      const connected = [openrouter && "openrouter", github === "connected" && "github", deepgram !== "missing" && "deepgram"].filter((name) => name !== false);
       return Response.json({
-        connections: connections.filter(Boolean),
+        connections: connected.map((provider) => ({
+          provider,
+          gateway_base_url: `${origin}/${provider}`,
+          manage_url: `https://fly.test/connectors/${provider}`,
+        })),
         restricted:
           github === "restricted"
             ? [{ provider: "github", manage_url: "https://fly.test/connectors/github", access_reason: "sprite is missing required labels: perch" }]
@@ -122,8 +122,8 @@ export type Setup = {
   connected?: boolean;
   /** The repository GitHub has. */
   repository?: Repository;
-  github?: Connected["github"];
-  deepgram?: Connected["deepgram"];
+  github?: Connectors["github"];
+  deepgram?: Connectors["deepgram"];
   /** What Canary's own agent answers, one for each time it is asked. */
   proposals?: object[];
   /** The upstream that answers Canary's own agent. */
@@ -156,10 +156,11 @@ export function perchWith({
   /** When the Perch itself was checkpointed. */
   const checkpoints: string[] = [];
   const cage = new FakeCage(script);
+  const connectors: Connectors = { openrouter: connected, github, deepgram };
   const schedule = new FakeSchedule({ time: "02:30", timeZone });
   const perch = startPerch({
     cage: other ?? cage,
-    bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github, deepgram }),
+    bridge: fakeGateway(connectors, { answers: [...proposals], upstream, asked }, repository),
     records,
     checkpoint: "built",
     tasks,
@@ -174,7 +175,7 @@ export function perchWith({
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, schedule, asked, checkpoints, browser: new Browser(perch) };
+  return { cage, perch, schedule, asked, checkpoints, connectors, browser: new Browser(perch), setup: new SetupScreen(perch) };
 }
 
 const OURS = /<ol class="troubles">.*?<\/ol>/s;
@@ -373,6 +374,114 @@ class Browser {
     const html = await response.text();
     return { status: response.status, html, text: readable(html) };
   }
+}
+
+type Button = { text: string; name: string | null; value: string; method: string | null };
+type Form = { action: string; method: string; fields: URLSearchParams; buttons: Button[] };
+
+/** The setup screen in the Owner's browser, which keeps where it is and counts what is pressed. */
+class SetupScreen {
+  clicks = 0;
+  status = 0;
+  html = "";
+
+  constructor(private perch: Perch) {}
+
+  get text() {
+    return readable(this.html);
+  }
+
+  /** The steps that can be seen, by their headings. */
+  get steps() {
+    return [...this.html.matchAll(/<h2>(\d\. .*?)<\/h2>/g)].map(([, heading]) => heading!);
+  }
+
+  /** What is written under one of the steps. */
+  step(id: "connect" | "repository" | "candidates" | "start") {
+    return readable(this.html.match(new RegExp(`<section id="${id}".*?</section>`, "s"))?.[0] ?? "").trim();
+  }
+
+  /** The commits listed, each with whether it is ticked and what is written beside it. */
+  get candidates() {
+    return [...this.html.matchAll(/<li class="candidate.*?<\/li>/gs)].map(([item]) => ({
+      sha: item.match(/ value="(\w+)"/)?.[1] ?? "",
+      ticked: / checked/.test(item),
+      text: readable(item).trim(),
+    }));
+  }
+
+  async open(path = "/setup") {
+    return this.show(await fetch(new URL(path, this.perch.owner)));
+  }
+
+  /** Presses a button, with the form around it as it is or as `change` leaves it. */
+  async press(text: string, change: (fields: URLSearchParams) => void = () => {}) {
+    const forms = await formsIn(this.html);
+    const form = forms.find(({ buttons }) => buttons.some((button) => button.text === text));
+    if (!form) throw new Error(`there is no button "${text}" in: ${this.text}`);
+    const button = form.buttons.find((one) => one.text === text)!;
+    if (button.name) form.fields.append(button.name, button.value);
+    change(form.fields);
+    this.clicks++;
+    const url = new URL(form.action, this.perch.owner);
+    if ((button.method ?? form.method) === "post")
+      return this.show(await fetch(url, { method: "POST", body: form.fields, headers: { "sec-fetch-site": "same-origin" } }));
+    url.search = form.fields.toString();
+    return this.show(await fetch(url));
+  }
+
+  /** Watches the screen until something is written on it, and gives everything it said on the way. */
+  async until(wanted: string) {
+    const seen: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      await this.open();
+      if (seen.at(-1) !== this.text) seen.push(this.text);
+      if (this.text.includes(wanted)) return seen;
+      await Bun.sleep(10);
+    }
+    throw new Error(`"${wanted}" never came; the screen says: ${this.text}`);
+  }
+
+  private async show(response: Response) {
+    this.status = response.status;
+    this.html = await response.text();
+  }
+}
+
+/** The forms of a page, filled in as a browser has them before anyone types. */
+async function formsIn(page: string) {
+  const forms: Form[] = [];
+  let select = "";
+  const reader = new HTMLRewriter()
+    .on("form", {
+      element: (form) =>
+        void forms.push({ action: form.getAttribute("action")!, method: form.getAttribute("method") ?? "get", fields: new URLSearchParams(), buttons: [] }),
+    })
+    .on("form input", {
+      element(input) {
+        if (input.getAttribute("type") === "checkbox" && !input.hasAttribute("checked")) return;
+        forms.at(-1)!.fields.append(input.getAttribute("name")!, input.getAttribute("value") ?? "");
+      },
+    })
+    .on("form select", { element: (element) => void (select = element.getAttribute("name")!) })
+    .on("form option", {
+      element(option) {
+        const { fields } = forms.at(-1)!;
+        if (!fields.has(select) || option.hasAttribute("selected")) fields.set(select, option.getAttribute("value")!);
+      },
+    })
+    .on("form button", {
+      element: (button) =>
+        void forms.at(-1)!.buttons.push({
+          text: "",
+          name: button.getAttribute("name"),
+          value: button.getAttribute("value") ?? "",
+          method: button.getAttribute("formmethod"),
+        }),
+      text: (chunk) => void (forms.at(-1)!.buttons.at(-1)!.text += chunk.text),
+    });
+  await reader.transform(new Response(page)).text();
+  return forms;
 }
 
 export function readable(html: string) {

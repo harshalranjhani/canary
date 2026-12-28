@@ -17,6 +17,8 @@ export type Commit = {
 export type Repository = {
   name: string;
   isPrivate?: boolean;
+  /** The Owner's other repositories, by name. They were pushed to longer ago. */
+  others?: string[];
   /** Oldest first. */
   commits: Commit[];
   /** Issues and pull requests, by number. */
@@ -36,7 +38,7 @@ type Detail = {
 export function fakeGitHub(repository: Repository) {
   const { dir, details, pulls } = build(repository.commits);
   const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args]).stdout;
-  const { name, issues = {}, isPrivate = false, refuses } = repository;
+  const { name, issues = {}, isPrivate = false, others = [], refuses } = repository;
   const issue = (n: number) => {
     const { pull, ...text } = issues[n]!;
     return { number: n, ...text, ...(pull && { pull_request: {} }) };
@@ -44,6 +46,10 @@ export function fakeGitHub(repository: Repository) {
 
   const remove = () => rmSync(dir, { recursive: true });
   const answer = (path: string, query: URLSearchParams): Response => {
+    if (path === "/user/repos") {
+      const all = [name, ...others].map((full_name) => ({ full_name, private: full_name === name && isPrivate }));
+      return Response.json(paged(all, query));
+    }
     if (path === `/repos/${name}`) return Response.json({ private: isPrivate, default_branch: "main" });
     // GitHub sends whoever wants a tarball on to another host.
     if (path === "/codeload")
@@ -54,9 +60,7 @@ export function fakeGitHub(repository: Repository) {
     if (refuses) return Response.json({ message: refuses.message }, { status: refuses.status, headers: { location: "https://api.github.test/" } });
     if (rest === "commits") {
       if (!details.length) return Response.json({ message: "Git Repository is empty." }, { status: 409 });
-      const size = Number(query.get("per_page") ?? 30);
-      const from = (Number(query.get("page") ?? 1) - 1) * size;
-      return Response.json(details.slice(from, from + size).map(({ files, ...listed }) => listed));
+      return Response.json(paged(details, query).map(({ files, ...listed }) => listed));
     }
     const [kind, id, more] = rest.split("/");
     if (kind === "tarball" && details.some(({ sha }) => sha === id))
@@ -73,6 +77,12 @@ export function fakeGitHub(repository: Repository) {
     return Response.json(detail);
   };
   return { answer, remove };
+}
+
+function paged<T>(all: T[], query: URLSearchParams) {
+  const size = Number(query.get("per_page") ?? 30);
+  const from = (Number(query.get("page") ?? 1) - 1) * size;
+  return all.slice(from, from + size);
 }
 
 function build(commits: Commit[]) {

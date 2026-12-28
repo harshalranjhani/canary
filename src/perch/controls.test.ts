@@ -88,11 +88,12 @@ test("the page says so when there is no schedule, when it can't be read, and whe
 });
 
 test("a Visitor sees none of the controls, and the page service refuses every one of the Owner's actions", async () => {
-  const { browser, cage, perch } = perchWith({ repository: GREETER });
+  const { browser, cage, perch, setup } = perchWith({ repository: GREETER });
   const owners = await browser.home("owner");
-  const seen = [owners, (await browser.askForCandidates(GREETER.name)).html];
+  await setup.open("/setup?step=repository");
+  const seen = [owners, (await browser.askForCandidates(GREETER.name)).html, setup.html];
   const actions = [...new Set(["/nights", ...seen.flatMap((html) => [...html.matchAll(/<form[^>]* action="([^"]+)"/g)].map(([, action]) => action!))])];
-  expect(actions.toSorted()).toEqual(["/budget", "/candidates", "/nights", "/repositories", "/run-time", "/runs", "/tasks"]);
+  expect(actions.toSorted()).toEqual(["/budget", "/candidates", "/nights", "/repositories", "/run-time", "/runs", "/setup", "/tasks"]);
 
   const body = "budget=0.01&time=05%3A00&repository=owner%2Fgreeter";
   const headers = { "content-type": "application/x-www-form-urlencoded", host: new URL(perch.owner).host };
@@ -115,7 +116,7 @@ test("the Owner's actions are refused when another site's page asks for them", a
     { origin: "null" },
   ];
   for (const headers of elsewhere)
-    for (const action of ["/runs", "/nights", "/budget", "/run-time", "/tasks", "/repositories"])
+    for (const action of ["/runs", "/nights", "/budget", "/run-time", "/tasks", "/repositories", "/setup"])
       expect((await fetch(new URL(action, perch.owner), { method: "POST", headers, body: new URLSearchParams({ budget: "1" }) })).status).toBe(403);
   expect(await browser.squares()).toEqual([]);
   expect(await browser.budget()).toBe("5.00");

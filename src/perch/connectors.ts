@@ -1,7 +1,8 @@
-export type ConnectorState = { baseUrl: string } | { missing: string; link: string };
+/** Either way with the dashboard page where the Owner looks after it. */
+export type ConnectorState = { baseUrl: string; link: string } | { missing: string; link: string };
 
 type Listing = {
-  connections: { provider: string; gateway_base_url: string }[];
+  connections: { provider: string; gateway_base_url: string; manage_url: string }[];
   restricted: { provider: string; manage_url: string; access_reason: string }[];
   available: { provider: string; setup_url: string }[];
 };
@@ -17,7 +18,7 @@ export async function findConnector(bridge: string, name: string): Promise<Conne
   const mine = <T extends { provider: string }>(list: T[]) => list.find((c) => c.provider === provider);
 
   const connection = mine(listing.connections);
-  if (connection) return { baseUrl: connection.gateway_base_url };
+  if (connection) return { baseUrl: connection.gateway_base_url, link: connection.manage_url };
   const restricted = mine(listing.restricted);
   if (restricted)
     return { missing: `${name} is connected, but not to this Canary: ${restricted.access_reason}.`, link: restricted.manage_url };

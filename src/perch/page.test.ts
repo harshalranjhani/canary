@@ -31,12 +31,13 @@ test("the canary is Singing while the Nights match the Baseline, and Quiet once 
   expect(text).toStartWith("Quiet since 20 Dec: the pass rate fell from 100% to 25%");
 });
 
-test("the first screen has nothing to press yet, for the Owner as for a Visitor", async () => {
+test("the first screen has nothing to press yet, but for the Owner's way to setup", async () => {
   const { browser } = perchWith({});
   for (const at of ["page", "owner"] as const) {
     const { html } = await browser.firstScreen(at);
     expect(html).toContain("<svg");
-    expect(html).not.toMatch(/<(a|button|input|h2)\b/);
+    const pressed = [...html.matchAll(/<(?:a|button|input|h2)\b.*?>/g)].map(([tag]) => tag);
+    expect(pressed).toEqual(at === "owner" ? [expect.stringContaining('href="/setup"')] : []);
   }
 });
 

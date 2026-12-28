@@ -2,7 +2,7 @@ import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
-import type { Artifacts, Night, Proof, Repository, Run } from "../perch/records.ts";
+import type { Artifacts, Night, Proof, Repository, Run, Setup } from "../perch/records.ts";
 import type { ScheduleSeen } from "../perch/schedule.ts";
 import type { Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
@@ -11,7 +11,7 @@ import { howItWorks } from "./how-it-works.ts";
 import { html, type Html } from "./html.ts";
 import { dollars, duration, ending, look, when } from "./wording.ts";
 
-function shell(title: string, body: Html) {
+export function shell(title: string, body: Html) {
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -46,7 +46,7 @@ type Shown = Findings & {
   owner: OwnersOwn | null;
 };
 
-type OwnersOwn = { schedule: ScheduleSeen; repositories: Repository[]; proofs: Proof[] };
+type OwnersOwn = { schedule: ScheduleSeen; setup: Setup | null; repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
 export function page({ owner, song, ...shown }: Shown) {
@@ -56,7 +56,7 @@ export function page({ owner, song, ...shown }: Shown) {
     html`<header id="first">
 ${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
-<div class="action"></div>
+<div class="action">${owner && wayToSetup(owner)}</div>
 </header>
 <main>
 ${owner && yourControls(owner.schedule, shown.nightlyBudget)}
@@ -67,6 +67,13 @@ ${howItWorks(shown)}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
+}
+
+/** Shown until setup has led to a comparison, or the Owner has proven a Task without it. */
+function wayToSetup({ setup, proofs }: OwnersOwn) {
+  if (setup?.state === "started" || (!setup && proofs.some(({ state }) => state === "proven"))) return null;
+  const text = { preparing: "See how setup is going", stopped: "Setup stopped: see why" };
+  return html`<a class="button primary" href="/setup">${setup ? text[setup.state as keyof typeof text] : "Set up your Canary"}</a>`;
 }
 
 function yourControls(schedule: ScheduleSeen, budget: number) {
@@ -124,7 +131,7 @@ ${list(others)}`}
   );
 }
 
-function noCandidates(repository: string, { read, leftOut }: Search) {
+export function noCandidates(repository: string, { read, leftOut }: Search) {
   if (read === 0) return html`<p>${repository} has no commits yet.</p>`;
   const was = (n: number) => (n === 1 ? "was" : "were");
   const words: Record<LeftOut, (n: number) => string> = {

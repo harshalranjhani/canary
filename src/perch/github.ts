@@ -30,14 +30,30 @@ export function isRepositoryName(text: string) {
   return /^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(text);
 }
 
+export type ListedRepository = { full_name: string; private: boolean };
+
 const PAGE = 100; // the most GitHub lists at once
 const ANSWER_MS = 20_000;
 const TARBALL_MS = 5 * 60_000;
 
+type Connector = Extract<ConnectorState, { baseUrl: string }>;
+
+/** The Owner's own repositories, those pushed to last first. */
+export async function ownRepositories(connector: Connector): Promise<ListedRepository[]> {
+  const repositories: ListedRepository[] = [];
+  for (let page = 1; ; page++) {
+    const response = await request(connector, `user/repos?affiliation=owner&sort=pushed&per_page=${PAGE}&page=${page}`);
+    if (!response.ok) return refused(response);
+    const listed = (await response.json().catch(unreachable)) as ListedRepository[];
+    repositories.push(...listed);
+    if (listed.length < PAGE) return repositories;
+  }
+}
+
 /** One repository, read through the GitHub connector. Canary only ever reads. */
 export class GitHub {
   constructor(
-    private connector: Extract<ConnectorState, { baseUrl: string }>,
+    private connector: Connector,
     readonly repository: string,
   ) {}
 
@@ -86,7 +102,7 @@ export class GitHub {
   async tarball(sha: string) {
     const answer = await this.request(`tarball/${sha}`);
     const elsewhere = answer.headers.get("location");
-    if (!elsewhere) return this.refused(answer);
+    if (!elsewhere) return refused(answer);
     // The connector doesn't follow GitHub to its other host. That address lets anyone in for a while, so no error may quote it.
     const response = await fetch(new URL(elsewhere, answer.url), { signal: AbortSignal.timeout(TARBALL_MS) }).catch(unreachable);
     if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for the repository's files.`);
@@ -100,26 +116,30 @@ export class GitHub {
     if (response.status in instead) return instead[response.status] as T;
     if (response.status >= 300 && response.status < 400)
       throw new GitHubError(`${this.repository} has been renamed on GitHub. Ask for it by its new name.`, 404);
-    return this.refused(response);
+    return refused(response);
   }
 
   private request(path: string) {
-    return fetch(`${this.connector.baseUrl}/repos/${this.repository}${path && `/${path}`}`, {
-      headers: { accept: "application/vnd.github+json" },
-      // Following it would leave the connector, and with it the Owner's sign-in.
-      redirect: "manual",
-      signal: AbortSignal.timeout(ANSWER_MS),
-    }).catch(unreachable);
+    return request(this.connector, `repos/${this.repository}${path && `/${path}`}`);
   }
 
   private unseen(): never {
     throw new GitHubError(`GitHub has no repository called ${this.repository}, or this Canary can't see it.`, 404);
   }
+}
 
-  private async refused(response: Response): Promise<never> {
-    const { message = "" } = await response.json().catch(() => ({}));
-    throw new GitHubError(`GitHub answered ${response.status}${message && `: ${message.replace(/\.$/, "")}`}.`);
-  }
+function request(connector: Connector, path: string) {
+  return fetch(`${connector.baseUrl}/${path}`, {
+    headers: { accept: "application/vnd.github+json" },
+    // Following it would leave the connector, and with it the Owner's sign-in.
+    redirect: "manual",
+    signal: AbortSignal.timeout(ANSWER_MS),
+  }).catch(unreachable);
+}
+
+async function refused(response: Response): Promise<never> {
+  const { message = "" } = await response.json().catch(() => ({}));
+  throw new GitHubError(`GitHub answered ${response.status}${message && `: ${message.replace(/\.$/, "")}`}.`);
 }
 
 function unreachable(): never {

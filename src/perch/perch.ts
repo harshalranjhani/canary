@@ -1,20 +1,22 @@
 import { join } from "node:path";
 import { candidatesPage, notice, page, runPage } from "../page/page.ts";
+import { setupPage, setupProgressPage, type SeenConnector } from "../page/setup.ts";
 import type { Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
 import { BuildError, buildCage } from "./build.ts";
-import { findCandidates } from "./candidates.ts";
+import { findCandidates, type Search } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
-import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
-import { planNight, stillFits } from "./planner.ts";
+import { eachOf } from "./each-of.ts";
+import { GitHub, GitHubError, isRepositoryName, ownRepositories } from "./github.ts";
+import { likelyCost, planNight, stillFits } from "./planner.ts";
 import type { NightSchedule, ScheduleSeen } from "./schedule.ts";
-import { Records, type Night, type Run } from "./records.ts";
+import { Records, type Night, type Run, type Setup } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
 import { attempt, type JobPlan } from "./runner.ts";
 import { sing, SONG_SECONDS, wordsOf } from "./song.ts";
-import { packTask, readTask } from "./task-maker.ts";
+import { commitTaskId, packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
 import { verdict } from "./verdict.ts";
 
@@ -54,6 +56,9 @@ const CLOSING_SECONDS = SONG_SECONDS + 60;
 /** Longer than reading the schedule takes. The page shows without it when the platform is slow to answer. */
 const SCHEDULE_MS = 5000;
 
+/** How many of the Arms the first comparison is between: the one being watched and the one before it. */
+const COMPARED_FIRST = 2;
+
 /** Where each connector a Run needs is, by name. */
 type Doors = Map<string, string>;
 
@@ -87,6 +92,21 @@ export function startPerch(options: PerchOptions): Perch {
     return connector;
   }
 
+  /** The connectors the Arms and Canary's own agent are reached through. */
+  const doorNames = () => [...new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door])];
+
+  /** Where those are, and the first that isn't there. */
+  async function findDoors() {
+    const doors: Doors = new Map();
+    let missing: { name: string; missing: string; link: string } | null = null;
+    for (const name of doorNames()) {
+      const connector = await findConnector(options.bridge, name);
+      if ("baseUrl" in connector) doors.set(name, connector.baseUrl);
+      else missing ??= { name, ...connector };
+    }
+    return { doors, missing };
+  }
+
   /** Has one Run made, and files it. */
   async function makeRun(task: Task, arm: Arm, doors: Doors, when: Pick<Run, "date" | "night">) {
     const [checkpoint, kit] =
@@ -103,15 +123,9 @@ export function startPerch(options: PerchOptions): Perch {
     const tasks = records.tasks();
     if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
 
-    const doors: Doors = new Map();
-    let missing: string | null = null;
-    for (const name of new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door])) {
-      const connector = await findConnector(options.bridge, name);
-      if ("baseUrl" in connector) doors.set(name, connector.baseUrl);
-      else if (askedBy === "Owner") return html(connectNotice(name, connector), 409);
-      // Nobody is there to be told, so the Night is recorded with what kept it from running.
-      else missing = connector.missing;
-    }
+    const { doors, missing } = await findDoors();
+    // When nobody is there to be told, the Night is recorded with what kept it from running.
+    if (missing && askedBy === "Owner") return html(connectNotice(missing.name, missing), 409);
 
     // The schedule asks again when it gets a 503, so its Night waits for whatever is under way.
     const busy = whatIsUnderWay();
@@ -120,7 +134,7 @@ export function startPerch(options: PerchOptions): Perch {
     const [arms, budget, date] = [records.arms(), nightlyBudget(), today()];
     const plan = planNight({ tasks, arms, runs: records.runs(), budget });
     const id = records.beginNight({ date, budget, plan });
-    void carryOutNight({ id, date, budget, plan, tasks, arms, doors, missing });
+    void carryOutNight({ id, date, budget, plan, tasks, arms, doors, missing: missing?.missing ?? null });
     return Response.redirect("/", 303);
   }
 
@@ -169,9 +183,10 @@ export function startPerch(options: PerchOptions): Perch {
     return null;
   }
 
-  /** There is one Cage, so Nights, Runs, builds and proofs go one at a time. */
+  /** There is one Cage, so setup, Nights, Runs, builds and proofs go one at a time. */
   function whatIsUnderWay() {
     const oneAtATime = "There is one computer to run on, so they go one at a time.";
+    if (records.setup()?.state === "preparing") return `This Canary is being set up. ${oneAtATime}`;
     if (records.nights().some(({ state }) => state === "running")) return `A night's runs are under way. ${oneAtATime}`;
     if (records.runs().some((run) => run.outcome === null)) return `A run is already under way. ${oneAtATime}`;
     const building = records.repositories().find(({ state }) => state === "building");
@@ -208,6 +223,8 @@ export function startPerch(options: PerchOptions): Perch {
     }
   }
 
+  const isProven = (task: CommitTask) => records.proofs().some(({ task: { id }, state }) => id === task.id && state === "proven");
+
   async function makeTask(request: Request) {
     const form = await request.formData();
     const name = String(form.get("repository") ?? "").trim();
@@ -224,7 +241,7 @@ export function startPerch(options: PerchOptions): Perch {
     if (task instanceof Response) return task;
     if (!task) return html(notice("Nothing came before this commit, so a task would have nothing to start from."), 409);
 
-    if (records.proofs().some(({ task: { id }, state }) => id === task.id && state === "proven"))
+    if (isProven(task))
       return html(notice(`“${task.title}” is already a proven task.`), 409);
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), 409);
@@ -244,6 +261,155 @@ export function startPerch(options: PerchOptions): Perch {
     } catch (error) {
       if (!jobs.signal.aborted) records.failProof(task.id, error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** What setup asks the Owner to connect, and whether they have. */
+  async function seeConnectors(): Promise<SeenConnector[]> {
+    const wanted = [
+      { name: "GitHub", use: "Reads your repositories.", optional: false },
+      ...doorNames().map((name) => ({ name, use: "Reaches the models, on your own account.", optional: false })),
+      { name: "Deepgram", use: "Gives the canary its voice, for a spoken morning report.", optional: true },
+    ];
+    return Promise.all(wanted.map(async (one) => ({ ...one, state: await findConnector(options.bridge, one.name) })));
+  }
+
+  /** The last search for candidates, so that one screen after another doesn't read the same commits again. */
+  let lastSearch: { repository: string; search: Search } | null = null;
+
+  async function searchOnce(github: GitHub) {
+    if (lastSearch?.repository === github.repository) return lastSearch.search;
+    const search = await findCandidates(github);
+    lastSearch = { repository: github.repository, search };
+    return search;
+  }
+
+  /** What one comparison of some commits may cost with the Arms that are compared first. */
+  function costOfComparing(repository: string, commits: string[]) {
+    const arms = records.arms().slice(0, COMPARED_FIRST);
+    const runs = commits.flatMap((sha) => arms.map((arm) => ({ task: commitTaskId(repository, sha), arm: arm.id })));
+    const cost = likelyCost(runs, { arms, runs: records.runs(), budget: Infinity });
+    // Up to a whole cent, but not for the hair that sums of fractions are off by.
+    return Math.ceil(cost * 100 - 1e-6) / 100;
+  }
+
+  /** The setup screen. Which steps are open is in its address, so nothing is kept until the Owner presses Start. */
+  async function showSetup(request: Request, server: Bun.Server<undefined>) {
+    server.timeout(request, 120);
+    const asked = new URL(request.url).searchParams;
+    const connectors = await seeConnectors();
+    const setup = records.setup();
+    if (setup && (setup.state !== "stopped" || asked.size === 0)) return html(showProgress(setup, connectors));
+
+    const github = connectors.find(({ name }) => name === "GitHub")!.state;
+    if (asked.size === 0) return html(setupPage({ connectors }));
+    if ("missing" in github || connectors.some(({ optional, state }) => !optional && "missing" in state)) return Response.redirect("/setup", 303);
+
+    try {
+      const repository = asked.get("repository");
+      if (repository === null) return html(setupPage({ connectors, repositories: await ownRepositories(github) }));
+      if (!isRepositoryName(repository)) return html(notice("Name a repository as owner/name.", TO_SETUP), 400);
+
+      const choosing = asked.get("step") !== "start";
+      if (choosing) lastSearch = null;
+      const search = await searchOnce(new GitHub(github, repository));
+      const ticked = choosing ? null : ticks(search, asked).map(({ sha }) => sha);
+      const chosen = { repository, search, ticked };
+      if (!ticked?.length) return html(setupPage({ connectors, chosen }));
+      const start = {
+        cost: costOfComparing(repository, ticked),
+        nightlyBudget: dollarsIn(asked, "budget") ?? nightlyBudget(),
+        arms: records.arms().slice(0, COMPARED_FIRST),
+      };
+      return html(setupPage({ connectors, chosen, start }));
+    } catch (error) {
+      return sayWhy(error, TO_SETUP);
+    }
+  }
+
+  function showProgress(setup: Setup, connectors: SeenConnector[]) {
+    const all = records.proofs();
+    const proofs = setup.candidates.map(({ sha }) => all.find(({ task }) => task.id === commitTaskId(setup.repository, sha)) ?? null);
+    const night = records.nights().find(({ id }) => id === setup.night);
+    const comparison = night && {
+      night,
+      runs: records.runs().filter((run) => run.night === night.id),
+      arms: records.arms().filter(({ id }) => night.plan.some(({ arm }) => arm === id)),
+    };
+    return setupProgressPage({ connectors, setup, proofs, repository: records.repository(setup.repository), comparison: comparison ?? null });
+  }
+
+  /** What the Owner's Start does: the first comparison, once the Cage is built and the Tasks are proven. */
+  async function startSetup(request: Request, server: Bun.Server<undefined>) {
+    server.timeout(request, 120);
+    const form = await request.formData();
+    const repository = String(form.get("repository") ?? "");
+    if (!isRepositoryName(repository)) return html(notice("Name a repository as owner/name.", TO_SETUP), 400);
+    const [first, nightly] = [dollarsIn(form, "first"), dollarsIn(form, "budget")];
+    if (!first || !nightly) return html(notice("Give both sums in dollars, one cent or more.", TO_SETUP), 400);
+
+    const connector = await connect("GitHub");
+    if (connector instanceof Response) return connector;
+    const { doors, missing } = await findDoors();
+    if (missing) return html(connectNotice(missing.name, missing), 409);
+
+    const github = new GitHub(connector, repository);
+    const search = await searchOnce(github).catch((error) => sayWhy(error, TO_SETUP));
+    if (search instanceof Response) return search;
+    const candidates = ticks(search, form);
+    if (candidates.length === 0) return html(notice("Tick at least one commit.", TO_SETUP), 400);
+    const least = costOfComparing(repository, [candidates[0]!.sha]);
+    if (first < least)
+      return html(notice(`The first comparison needs at least $${least.toFixed(2)}, which is what comparing on one task may cost.`, TO_SETUP), 400);
+
+    if (records.setup()?.state === "started") return html(notice("This Canary is already set up."), 409);
+    const busy = whatIsUnderWay();
+    if (busy) return html(notice(busy, TO_SETUP), 409);
+
+    records.saveBudget(nightly);
+    records.beginSetup({ repository, candidates, budget: first });
+    void carryOutSetup({ repository, candidates, budget: first }, github, doors.get(OWN_AGENT.door)!);
+    return Response.redirect("/setup", 303);
+  }
+
+  async function carryOutSetup(setup: Pick<Setup, "repository" | "candidates" | "budget">, github: GitHub, modelUrl: string) {
+    try {
+      const night = await prepare(setup, github, modelUrl);
+      if (night) await carryOutNight(night);
+    } catch (error) {
+      if (!jobs.signal.aborted) records.stopSetup(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Builds the Cage, proves the Tasks and begins the first comparison. What an earlier try got done isn't done again. */
+  async function prepare({ repository, candidates, budget }: Pick<Setup, "repository" | "candidates" | "budget">, github: GitHub, modelUrl: string) {
+    if (records.repository(repository)?.state !== "built") {
+      records.beginBuild(repository);
+      await carryOutBuild(github, modelUrl);
+      if (jobs.signal.aborted) return null;
+    }
+    const { state, note, built } = records.repository(repository)!;
+    if (state !== "built") throw new Error(note!);
+
+    // Read before any is proven, so that trouble with GitHub shows early.
+    const read = (await eachOf(candidates, ({ sha }) => readTask(github, sha, built!))).filter((task) => task !== null);
+    for (const task of read) {
+      if (jobs.signal.aborted) return null;
+      if (isProven(task)) continue;
+      records.beginProof(task);
+      await carryOutProof(github, task);
+    }
+    if (jobs.signal.aborted) return null;
+    const tasks = records.tasks().filter(({ id }) => read.some((task) => task.id === id));
+    if (tasks.length === 0) throw new Error("None of these commits could be proven to make a fair task, so there is nothing to compare on.");
+
+    const { doors, missing } = await findDoors();
+    if (jobs.signal.aborted) return null;
+    if (missing) throw new Error(missing.missing);
+    const [arms, date] = [records.arms().slice(0, COMPARED_FIRST), today()];
+    const plan = planNight({ tasks, arms, runs: records.runs(), budget });
+    const id = records.beginNight({ date, budget, plan });
+    records.finishSetup(id);
+    return { id, date, budget, plan, tasks, arms, doors, missing: null };
   }
 
   /** What Canary worked out for a repository, as a file the Owner can keep. */
@@ -268,8 +434,8 @@ export function startPerch(options: PerchOptions): Perch {
 
   /** Changes what a Night may spend. One under way keeps the budget it began with. */
   async function changeBudget(request: Request) {
-    const budget = Math.round(Number((await request.formData()).get("budget")) * 100) / 100;
-    if (!(budget > 0 && budget < Infinity)) return html(notice("Give the nightly budget in dollars, one cent or more."), 400);
+    const budget = dollarsIn(await request.formData(), "budget");
+    if (!budget) return html(notice("Give the nightly budget in dollars, one cent or more."), 400);
     records.saveBudget(budget);
     return Response.redirect("/", 303);
   }
@@ -311,7 +477,7 @@ export function startPerch(options: PerchOptions): Perch {
     const found = findings();
     const nights = records.nights();
     const song = songNow(nights, found);
-    const owner = forOwner ? { ...forOwner, repositories: records.repositories(), proofs: records.proofs() } : null;
+    const owner = forOwner ? { ...forOwner, setup: records.setup(), repositories: records.repositories(), proofs: records.proofs() } : null;
     return html(page({ ...found, nights, song, owner }));
   }
 
@@ -357,6 +523,7 @@ export function startPerch(options: PerchOptions): Perch {
     routes: {
       ...shared,
       "/": { GET: async () => showPage({ schedule: await readSchedule() }) },
+      "/setup": { GET: showSetup, POST: ownersOwn(startSetup) },
       "/runs": { POST: ownersOwn(() => startNight("Owner")) },
       "/nights": { POST: ownersOwn(() => startNight("schedule")) },
       "/budget": { POST: ownersOwn(changeBudget) },
@@ -395,9 +562,23 @@ function isFromElsewhere({ headers }: Request) {
   return origin !== null && URL.parse(origin)?.host !== headers.get("host");
 }
 
+const TO_SETUP = { text: "Back to setup", href: "/setup?step=repository" };
+
+/** The candidates of a search that are ticked in a form. */
+function ticks({ best, others }: Search, form: FormData | URLSearchParams) {
+  const ticked = form.getAll("commit");
+  return [...best, ...others].filter(({ sha }) => ticked.includes(sha));
+}
+
+/** A sum of dollars somebody typed, to the cent, or null if it isn't one. */
+function dollarsIn(form: FormData | URLSearchParams, name: string) {
+  const sum = Math.round(Number(form.get(name)) * 100) / 100;
+  return sum > 0 && sum < Infinity ? sum : null;
+}
+
 /** Tells the Owner what GitHub's trouble was. */
-function sayWhy(error: unknown) {
-  if (error instanceof GitHubError) return html(notice(error.message), error.status);
+function sayWhy(error: unknown, link?: { text: string; href: string }) {
+  if (error instanceof GitHubError) return html(notice(error.message, link), error.status);
   throw error;
 }
 

@@ -45,7 +45,8 @@ export function stillFits(night: Night["id"], rest: Planned[], known: Known) {
   return spent + likelyCost(sameTask, known) <= known.budget + HAIR;
 }
 
-function likelyCost(planned: Planned[], known: Known) {
+/** What some Runs may come to, in dollars. */
+export function likelyCost(planned: Planned[], known: Known) {
   return planned.reduce((sum, one) => sum + costOfOne(one, known), 0);
 }
 

@@ -102,7 +102,7 @@ ${dots.map((dot) => html`<g><title>${day(dates[dot.i]!)}: ${percent(rates[dot.i]
 }
 
 /** The Arms side by side, over every Run that counts. */
-export function compared({ arms, runs }: Findings) {
+export function compared({ arms, runs }: Pick<Findings, "arms" | "runs">) {
   const row = (arm: Arm) => {
     const counted = runs.filter((run) => run.arm === arm.id && run.outcome && !isOurs(run));
     const seconds = median(counted.map((run) => run.seconds));

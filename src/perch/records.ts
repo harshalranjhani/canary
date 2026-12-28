@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import type { Arm } from "./arms.ts";
 import type { Built } from "./build.ts";
+import type { Candidate } from "./candidates.ts";
 import type { Finished } from "./runner.ts";
 import type { Pack } from "./kit.ts";
 import type { Finding } from "./prover.ts";
@@ -68,6 +69,20 @@ export type Proof = {
   output: string | null;
 };
 
+/** What the Owner started at the end of setup, and how far it has come. */
+export type Setup = {
+  repository: string;
+  /** The commits to make Tasks of. */
+  candidates: Candidate[];
+  /** The most the first comparison may spend, in dollars. */
+  budget: number;
+  /** "started" once the first comparison has begun, which `night` then is. */
+  state: "preparing" | "stopped" | "started";
+  /** Why it stopped. */
+  note: string | null;
+  night: number | null;
+};
+
 const SCHEMA = `
   create table if not exists repos (
     name text primary key collate nocase, -- as GitHub has it
@@ -104,6 +119,11 @@ const SCHEMA = `
   create table if not exists artifacts (
     run integer primary key references runs (id),
     transcript text not null, diff text not null, testOutput text not null
+  );
+  create table if not exists setups (
+    id integer primary key autoincrement,
+    startedAt text not null, repository text not null, candidates text not null, budget real not null,
+    state text not null, note text, night integer references nights (id)
   );
   create table if not exists settings (name text primary key, value not null); -- what the Owner changed
 `;
@@ -247,6 +267,27 @@ export class Records {
     this.db.query("insert or replace into settings values ('budget', ?)").run(budget);
   }
 
+  /** The latest setup, or null when the Owner has never started one. */
+  setup(): Setup | null {
+    const row = this.db.query("select * from setups order by id desc limit 1").get() as any;
+    return row && { ...row, candidates: JSON.parse(row.candidates) };
+  }
+
+  beginSetup({ repository, candidates, budget }: Pick<Setup, "repository" | "candidates" | "budget">) {
+    this.db
+      .query("insert into setups (startedAt, repository, candidates, budget, state) values (?, ?, ?, ?, 'preparing')")
+      .run(new Date().toISOString(), repository, JSON.stringify(candidates), budget);
+  }
+
+  stopSetup(note: string) {
+    this.db.query("update setups set state = 'stopped', note = ? where state = 'preparing'").run(note);
+  }
+
+  /** Setup ends where its first comparison begins. */
+  finishSetup(night: number) {
+    this.db.query("update setups set state = 'started', night = ? where state = 'preparing'").run(night);
+  }
+
   repositories(): Repository[] {
     const rows = this.db.query("select * from repos order by rowid").all() as any[];
     return rows.map(({ name, state, note, output, builtAt, private: isPrivate, ...built }) => ({
@@ -282,8 +323,9 @@ export class Records {
     this.db.query("update repos set state = 'failed', note = ?, output = ? where name = ?").run(note, output, name);
   }
 
-  /** Files a Night, a Run, a build or a proof that was still going when the Perch last stopped: nothing is watching it any more. */
+  /** Files a Night, a Run, a build, a proof or a setup that was still going when the Perch last stopped: nothing is watching it any more. */
   closeInterrupted() {
+    this.stopSetup("The Perch restarted during setup.");
     this.db.query("update nights set state = 'incomplete', note = ? where state = 'running'").run("The Perch restarted during this night.");
     this.db.query("update repos set state = 'failed', note = ? where state = 'building'").run("The Perch restarted during this build.");
     this.db.query("update proofs set state = 'failed', note = ? where state = 'proving'").run("The Perch restarted during this proof.");
