@@ -1,0 +1,182 @@
+import { describe, type Arm } from "./arms.ts";
+import type { Run } from "./records.ts";
+import type { Task } from "./tasks.ts";
+
+/** What a verdict needs to know of a Run that belongs to no Night. */
+export type BackfillRun = Pick<Run, "task" | "arm" | "outcome" | "cause"> & { drill: boolean };
+/** The same, with when its Night began as an ISO date or time: one value for every Run of a Night. */
+export type JudgedRun = BackfillRun & { night: string };
+
+export type Evidence = {
+  /** The Runs of every Night so far. */
+  runs: JudgedRun[];
+  /** Tasks run many times in one go, to be an Arm's Baseline in place of its first seven Nights. */
+  backfill: BackfillRun[];
+  /** The Arms being watched. Runs of any other Arm are not judged. */
+  arms: Arm[];
+  tasks: Pick<Task, "id" | "title">[];
+  /** How many Runs each Arm gets on a Night of the current plan. */
+  runsPerNight: number;
+};
+
+export type Verdict = {
+  state: "Singing" | "Quiet" | "Asleep";
+  /** What was found, in plain words. */
+  sentence: string;
+  /** Tasks that passed every time in an Arm's Baseline and have failed every time since. */
+  flipped: { arm: string; task: string }[];
+  /** How many Nights a change would take to confirm; null when the plan has no Runs. */
+  nightsToConfirm: number | null;
+};
+
+const BASELINE_NIGHTS = 7;
+const RECENT_NIGHTS = 7;
+const CHANCE = 0.05;
+const LEAST_POINTS = 10;
+/** On each side, to tell a pass rate of 80% from one of 60% with reasonable confidence. */
+const RUNS_TO_CONFIRM = 80;
+
+/** Decides whether anything changed, and says so in one sentence. */
+export function verdict(evidence: Evidence): Verdict {
+  const comparisons = compareAll(evidence);
+  return {
+    ...judge(comparisons, evidence),
+    flipped: comparisons.flatMap((c) => c.flipped.map((task) => ({ arm: c.arm.id, task }))),
+    nightsToConfirm: evidence.runsPerNight > 0 ? Math.ceil(RUNS_TO_CONFIRM / evidence.runsPerNight) : null,
+  };
+}
+
+function judge(comparisons: Comparison[], evidence: Evidence): Pick<Verdict, "state" | "sentence"> {
+  if (comparisons.length === 0) return { state: "Asleep", sentence: whyAsleep(evidence) };
+
+  // With one Arm there is nobody else to mean; with more, each clause names its own.
+  const name = (c: Comparison) => (evidence.arms.length > 1 ? describe(c.arm) : null);
+  const told = (change: Comparison["change"]) =>
+    comparisons.filter((c) => c.change === change).map((c) => tellChange(c, name(c)));
+  const drops = told("dropped");
+  const rises = told("improved");
+  const flips = comparisons
+    .filter((c) => c.flipped.length > 0)
+    .map((c) => tellFlipped(evidence.tasks.filter((task) => c.flipped.includes(task.id)), name(c)));
+
+  if (drops.length) {
+    const found = [...drops, ...flips, ...rises].join("; ");
+    return { state: "Quiet", sentence: `Quiet since ${day(quietSince(evidence))}: ${found}` };
+  }
+  const recent = comparisons.flatMap((c) => c.recentRuns);
+  const tasks = new Set(recent.map((run) => run.task)).size;
+  const scope = `in ${count(nightsOf(recent).length, "night")} across ${count(tasks, "task")}`;
+  const overall = rises.length ? capital(rises.join("; ")) : flips.length ? "No overall change" : "No change";
+  return { state: "Singing", sentence: `${overall} ${scope}${flips.length ? `, but ${flips.join("; ")}` : ""}` };
+}
+
+/** Each Arm that has Runs to judge, its last Nights beside its own Baseline. */
+function compareAll(evidence: Evidence) {
+  return evidence.arms.flatMap((arm) => {
+    const { baselineRuns, recentRuns } = split(arm, evidence);
+    if (recentRuns.length === 0) return [];
+    const baseline = tally(baselineRuns);
+    const recent = tally(recentRuns);
+    const change = changeBetween(baseline, recent);
+    return [{ arm, recentRuns, baseline, recent, change, flipped: flippedTasks(baselineRuns, recentRuns) }];
+  });
+}
+
+type Comparison = ReturnType<typeof compareAll>[number];
+type Tally = { passed: number; runs: number };
+
+function split(arm: Arm, { runs, backfill, arms }: Evidence) {
+  const watched = runs.filter((run) => ended(run) && arms.some(({ id }) => id === run.arm));
+  const lastNights = nightsOf(watched).slice(-RECENT_NIGHTS);
+  const own = watched.filter((run) => counts(run) && run.arm === arm.id);
+  const filled = backfill.filter((run) => counts(run) && run.arm === arm.id);
+  const firstNights = filled.length ? [] : nightsOf(own).slice(0, BASELINE_NIGHTS);
+  return {
+    firstNights,
+    baselineRuns: filled.length ? filled : own.filter((run) => firstNights.includes(run.night)),
+    recentRuns: own.filter((run) => lastNights.includes(run.night) && !firstNights.includes(run.night)),
+  };
+}
+
+const ended = (run: BackfillRun) => run.outcome !== null && !run.drill;
+/** A Run that failed through Canary's own trouble says nothing about its Arm. */
+const counts = (run: BackfillRun) => ended(run) && run.cause !== "ours";
+
+const nightsOf = (runs: JudgedRun[]) => [...new Set(runs.map((run) => run.night))].sort();
+
+function tally(runs: BackfillRun[]): Tally {
+  return { passed: runs.filter((run) => run.outcome === "passed").length, runs: runs.length };
+}
+
+function flippedTasks(before: BackfillRun[], now: BackfillRun[]) {
+  const every = (runs: BackfillRun[], task: string, outcome: Run["outcome"]) => {
+    const own = runs.filter((run) => run.task === task);
+    return own.length > 0 && own.every((run) => run.outcome === outcome);
+  };
+  return [...new Set(now.map((run) => run.task))].filter((task) => every(before, task, "passed") && every(now, task, "failed"));
+}
+
+function changeBetween(before: Tally, now: Tally) {
+  // Whole numbers: as fractions, 90% less 80% comes out a hair under 10 points.
+  const gap = now.passed * before.runs - before.passed * now.runs;
+  if (Math.abs(gap) * 100 < LEAST_POINTS * before.runs * now.runs) return null;
+  if (fisher(before, now) >= CHANCE) return null;
+  return gap < 0 ? "dropped" : "improved";
+}
+
+/** Fisher's exact test, two-sided: the chance of a split at least this uneven if nothing had changed. */
+function fisher(a: Tally, b: Tally) {
+  const passed = a.passed + b.passed;
+  const logOfSplit = (inA: number) => logChoose(a.runs, inA) + logChoose(b.runs, passed - inA);
+  const all = logChoose(a.runs + b.runs, passed);
+  const seen = logOfSplit(a.passed);
+  let p = 0;
+  for (let inA = Math.max(0, passed - b.runs); inA <= Math.min(a.runs, passed); inA++) {
+    const log = logOfSplit(inA);
+    // The margin keeps in the mirror image of what was seen, which rounding could make a little likelier.
+    if (log <= seen + 1e-7) p += Math.exp(log - all);
+  }
+  return p;
+}
+
+function logChoose(n: number, k: number) {
+  let log = 0;
+  for (let i = 1; i <= k; i++) log += Math.log((n - k + i) / i);
+  return log;
+}
+
+/** The first of the unbroken line of Nights, up to the last, on which the canary was Quiet. */
+function quietSince(evidence: Evidence) {
+  const nights = nightsOf(evidence.runs);
+  let since = nights.at(-1)!;
+  for (const night of nights.reverse()) {
+    const byThen = compareAll({ ...evidence, runs: evidence.runs.filter((run) => run.night <= night) });
+    if (!byThen.some((c) => c.change === "dropped")) break;
+    since = night;
+  }
+  return since;
+}
+
+function whyAsleep(evidence: Evidence) {
+  const splits = evidence.arms.map((arm) => split(arm, evidence));
+  if (splits.every((s) => s.baselineRuns.length === 0)) return "No runs to judge yet";
+  const nights = Math.max(...splits.map((s) => s.firstNights.length));
+  if (nights === BASELINE_NIGHTS || splits.some((s) => s.baselineRuns.length > 0 && s.firstNights.length === 0))
+    return "No verdict yet: the baseline is in, but no recent night has a run to compare with it";
+  return `No verdict yet: ${nights} of the first ${BASELINE_NIGHTS} nights are in, and later nights are compared with those`;
+}
+
+function tellChange({ baseline, recent, change }: Comparison, name: string | null) {
+  return `the pass rate ${name ? `of ${name} ` : ""}${change === "dropped" ? "fell" : "rose"} from ${percent(baseline)} to ${percent(recent)}`;
+}
+
+function tellFlipped(tasks: Evidence["tasks"], name: string | null) {
+  const titles = new Intl.ListFormat("en-GB").format(tasks.map((task) => `"${task.title}"`));
+  return `${titles} always passed before and now always ${tasks.length === 1 ? "fails" : "fail"}${name ? ` with ${name}` : ""}`;
+}
+
+const percent = ({ passed, runs }: Tally) => `${Math.round((100 * passed) / runs)}%`;
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+const day = (night: string) =>
+  new Date(night.slice(0, 10)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
