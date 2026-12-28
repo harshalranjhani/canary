@@ -486,6 +486,13 @@ Three things, and nothing else above the fold:
 
 Clicking a square opens that run in a side drawer: the request, the transcript, the diff, the test output and the cause. The Visitor never leaves the page.
 
+How it was built (ticket 13, 28 December 2026):
+
+- Each arm has its own small chart with its own grid under it, one column a night in both, so three bands never lie over each other and no colours are needed to tell the arms apart.
+- The band is the baseline's pass rate with 10 points either side, the least a change has to be. It appears once the baseline is in. One night outside it is not a verdict: that is still decided over seven nights.
+- Compared counts every run except those filed as ours.
+- Machine output (diffs, test output) is in the system's fixed-width face; everything else is in one typeface.
+
 ### Try a model
 
 An Owner control: pick any model the Owner's connectors offer, and Canary runs it on the proven tasks straight away, on the same checkpoint as everything else. The squares fill in live, as in the drill, and the model joins the Compared table. It answers "should I switch?" without waiting for a night. The cost is shown before it runs and counts against the budget.
@@ -519,7 +526,7 @@ The Owner can always run it; it is their money. Visitors can run it only if the 
 | A sign-in for the Owner without writing one | A private service behind Fly's own login, beside a public one |
 | A Canary of your own, not a seat on ours | Two Sprites in your organisation, made by one script |
 | Ten coding agents ready to compare | Preinstalled on every Sprite, pinned by the checkpoint |
-| An unattended agent with all permissions off, kept away from your code and keys | Its own Sprite, no GitHub connector, network denied |
+| An unattended agent with all permissions off, kept away from your code and keys | Its own Sprite, no GitHub connector, network limited to package registries |
 | Model keys that the measured agent can't read | Connectors: the key never enters the Sprite |
 | To cost nothing between nights | Sleeps when idle, woken by its own schedule |
 | A real project's database and services | Docker inside the Sprite, kept in the checkpoint |

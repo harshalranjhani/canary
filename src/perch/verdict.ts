@@ -25,14 +25,17 @@ export type Verdict = {
   sentence: string;
   /** Tasks that passed every time in an Arm's Baseline and have failed every time since. */
   flipped: { arm: string; task: string }[];
+  /** What each Arm is compared with, for the Arms whose Baseline is in. */
+  baselines: ({ arm: string } & Tally)[];
   /** How many Nights a change would take to confirm; null when the plan has no Runs. */
   nightsToConfirm: number | null;
 };
 
-const BASELINE_NIGHTS = 7;
-const RECENT_NIGHTS = 7;
+export const BASELINE_NIGHTS = 7;
+export const RECENT_NIGHTS = 7;
 const CHANCE = 0.05;
-const LEAST_POINTS = 10;
+/** How far a pass rate has to move from its Baseline to count as a change. */
+export const LEAST_POINTS = 10;
 /** On each side, to tell a pass rate of 80% from one of 60% with reasonable confidence. */
 const RUNS_TO_CONFIRM = 80;
 
@@ -42,6 +45,10 @@ export function verdict(evidence: Evidence): Verdict {
   return {
     ...decide(comparisons, evidence),
     flipped: comparisons.flatMap((c) => c.flipped.map((task) => ({ arm: c.arm.id, task }))),
+    baselines: evidence.arms.flatMap((arm) => {
+      const { baselineIsIn, baselineRuns } = split(arm, evidence);
+      return baselineIsIn ? [{ arm: arm.id, ...tally(baselineRuns) }] : [];
+    }),
     nightsToConfirm: evidence.runsPerNight > 0 ? Math.ceil(RUNS_TO_CONFIRM / evidence.runsPerNight) : null,
   };
 }
@@ -87,7 +94,7 @@ function compareAll(evidence: Evidence) {
 }
 
 type Comparison = ReturnType<typeof compareAll>[number];
-type Tally = { passed: number; runs: number };
+export type Tally = { passed: number; runs: number };
 
 function split(arm: Arm, { runs, backfill, arms }: Evidence) {
   const watched = runs.filter((run) => ended(run) && arms.some(({ id }) => id === run.arm));
@@ -109,7 +116,7 @@ const counts = (run: BackfillRun) => ended(run) && run.cause !== "ours";
 
 const nightsOf = (runs: JudgedRun[]) => [...new Set(runs.map((run) => run.night))].sort();
 
-function tally(runs: BackfillRun[]): Tally {
+export function tally(runs: Pick<Run, "outcome">[]): Tally {
   return { passed: runs.filter((run) => run.outcome === "passed").length, runs: runs.length };
 }
 
@@ -182,8 +189,9 @@ function tellFlipped(titles: string[], name: string | null) {
 }
 
 const list = (things: string[]) => new Intl.ListFormat("en-GB").format(things);
-const percent = ({ passed, runs }: Tally) => `${Math.round((100 * passed) / runs)}%`;
+export const percent = ({ passed, runs }: Tally) => `${Math.round((100 * passed) / runs)}%`;
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
-const day = (night: string) =>
+/** A Night's date in words. */
+export const day = (night: string) =>
   new Date(night).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });

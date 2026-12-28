@@ -246,6 +246,18 @@ test("a flipped Task is given with the Arm it flipped for", () => {
   expect(flipped).toEqual([{ arm: "current", task: "alpha" }]);
 });
 
+test("each Arm's Baseline is given once it is in, without the Runs that don't count", () => {
+  const { baselines } = judge({
+    arms: [CURRENT, OLDER],
+    runs: [...nights(1, 8, { alpha: "pfod" }), ...nights(1, 6, { alpha: "p" }, "older")],
+  });
+  expect(baselines).toEqual([{ arm: "current", passed: 7, runs: 14 }]);
+});
+
+test("a backfill is the Baseline as soon as it is there", () => {
+  expect(judge({ backfill: runs({ alpha: "pppf" }) }).baselines).toEqual([{ arm: "current", passed: 3, runs: 4 }]);
+});
+
 // The first two are the spec's own: about 80 Runs on each side to tell 80% from 60%.
 const plans: [runsPerNight: number, nights: number | null][] = [
   [30, 3],

@@ -1,7 +1,8 @@
-import { afterEach } from "bun:test";
+import { afterEach, setSystemTime } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CURRENT, type Arm } from "../arms.ts";
 import type { Cage } from "../cage.ts";
 import { startPerch, type Perch } from "../perch.ts";
 import type { WrittenTask } from "../tasks.ts";
@@ -21,6 +22,7 @@ export const GREET: WrittenTask = {
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
+  setSystemTime();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -93,6 +95,8 @@ export type Setup = {
   /** The upstream that answers Canary's own agent. */
   upstream?: string;
   tasks?: WrittenTask[];
+  arms?: Arm[];
+  nightlyBudget?: number;
   waitSeconds?: number;
 };
 
@@ -106,6 +110,8 @@ export function perchWith({
   proposals = [],
   upstream,
   tasks = [GREET],
+  arms = [CURRENT],
+  nightlyBudget = 5,
   waitSeconds,
 }: Setup) {
   const asked: string[] = [];
@@ -116,6 +122,8 @@ export function perchWith({
     records,
     checkpoint: "built",
     tasks,
+    arms,
+    nightlyBudget,
     pagePort: 0,
     ownerPort: 0,
     pollMs: 1,
@@ -135,15 +143,42 @@ class Browser {
     return (await fetch(this.perch[at])).text();
   }
 
-  /** Presses "Run now" on the Owner's copy of the page. */
-  async askForRun() {
+  /** The first screen: what the canary is doing, and every word there is to read. */
+  async firstScreen(at: "page" | "owner" = "page") {
+    const html = (await this.home(at)).match(/<header.*?<\/header>/s)?.[0] ?? "";
+    return { canary: html.match(/aria-label="The canary is (\w+)"/)?.[1], text: readable(html).trim(), html };
+  }
+
+  /** What the page says under one of its headings. */
+  async section(id: "evidence" | "compared" | "how", at: "page" | "owner" = "page") {
+    const html = (await this.home(at)).match(new RegExp(`<section id="${id}">.*?</section>`, "s"))?.[0] ?? "";
+    return { html, text: readable(html) };
+  }
+
+  /** Every row of every table in a section, as the text of its cells. A square reads as its state. */
+  async rows(id: "evidence" | "compared" | "how") {
+    const { html } = await this.section(id);
+    return [...html.matchAll(/<tr.*?<\/tr>/gs)].map(([row]) =>
+      [...row.matchAll(/<t([hd])\b.*?<\/t\1>/gs)].map(([cell]) => readable(cell.replace(/<a class="run (\w+)"/g, "$1<a")).trim()),
+    );
+  }
+
+  /** Presses a "Run now" on the Owner's copy of the page: the first, or the one so many further on. */
+  async askForRun(which = 0) {
     const html = await this.home("owner");
-    const form = html.match(/<form[^>]*action="([^"]+)"[^>]*>(.*?)<\/form>/s);
+    const form = [...html.matchAll(/<form[^>]*action="(\/runs)"[^>]*>(.*?)<\/form>/gs)][which];
     if (!form) throw new Error("the Owner has nothing to press");
     const fields = new URLSearchParams();
     for (const [, name, value] of form[2]!.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)"/g))
       fields.append(name!, value!);
     return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: fields });
+  }
+
+  /** Has one Run made on a date, and waits for it to end. */
+  async runOn(date: string, which = 0) {
+    setSystemTime(new Date(`${date}T02:30:00Z`));
+    await this.askForRun(which);
+    await this.settled();
   }
 
   /** Asks, from the Owner's copy of the page, which commits of a repository would make good Tasks. */
@@ -235,7 +270,7 @@ class Browser {
   async open(href: string) {
     const response = await fetch(new URL(href, this.perch.page));
     const html = await response.text();
-    return { html, text: readable(html) };
+    return { status: response.status, html, text: readable(html) };
   }
 }
 

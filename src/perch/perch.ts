@@ -1,18 +1,19 @@
 import { join } from "node:path";
 import { candidatesPage, notice, page, runPage } from "../page/page.ts";
-import { CURRENT } from "./arms.ts";
+import type { Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
 import { BuildError, buildCage } from "./build.ts";
 import { findCandidates } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
-import { Records } from "./records.ts";
+import { nightOf, Records } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
 import { attempt, type JobPlan, type RunPlan } from "./runner.ts";
 import { packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, WrittenTask } from "./tasks.ts";
+import { verdict } from "./verdict.ts";
 
 export type PerchOptions = {
   cage: Cage;
@@ -24,6 +25,9 @@ export type PerchOptions = {
   checkpoint: string;
   /** The hand-written Tasks. */
   tasks: WrittenTask[];
+  arms: Arm[];
+  /** The most a Night may spend, in dollars. */
+  nightlyBudget: number;
   pagePort: number;
   ownerPort: number;
   /** How often to ask the Cage whether a job has ended. */
@@ -41,7 +45,7 @@ const COPYING_SECONDS = 15 * 60;
 export function startPerch(options: PerchOptions): Perch {
   const records = new Records(options.records);
   for (const task of options.tasks) records.saveTask(task);
-  records.saveArm(CURRENT);
+  for (const arm of options.arms) records.saveArm(arm);
   records.closeInterrupted();
   const stopping = new AbortController();
   const { cage, pollMs, waitSeconds } = options;
@@ -168,8 +172,20 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   function showPage(controls: boolean) {
-    const owner = controls && { repositories: records.repositories(), proofs: records.proofs() };
-    return html(page({ tasks: records.tasks(), arms: records.arms(), runs: records.runs(), owner }));
+    const tasks = records.tasks();
+    const arms = records.arms();
+    const runs = records.runs();
+    const found = verdict({
+      // No drill is recorded yet, so none of these is one.
+      runs: runs.map((run) => ({ ...run, night: nightOf(run), drill: false })),
+      backfill: [],
+      arms,
+      tasks,
+      // Each Arm attempts every Task once a Night.
+      runsPerNight: tasks.length,
+    });
+    const owner = controls ? { repositories: records.repositories(), proofs: records.proofs() } : null;
+    return html(page({ tasks, arms, runs, verdict: found, nightlyBudget: options.nightlyBudget, owner }));
   }
 
   function showRun(id: string) {

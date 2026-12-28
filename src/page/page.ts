@@ -4,25 +4,11 @@ import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
 import type { Artifacts, Proof, Repository, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
-
-/** Text that is safe to put into a page as it is. */
-class Html {
-  constructor(readonly text: string) {}
-}
-
-type Piece = string | number | Html | Piece[] | null | false;
-
-/** Everything put into a template is escaped, unless it came from this function itself. */
-function html(strings: TemplateStringsArray, ...pieces: Piece[]): Html {
-  return new Html(strings.reduce((page, text, i) => page + render(pieces[i - 1] ?? null) + text));
-}
-
-function render(piece: Piece): string {
-  if (piece === null || piece === false) return "";
-  if (piece instanceof Html) return piece.text;
-  if (Array.isArray(piece)) return piece.map(render).join("");
-  return Bun.escapeHTML(String(piece));
-}
+import { canary } from "./canary.ts";
+import { compared, evidence, type Findings } from "./evidence.ts";
+import { howItWorks } from "./how-it-works.ts";
+import { html, type Html } from "./html.ts";
+import { dollars, duration, ending, look, when } from "./wording.ts";
 
 function shell(title: string, body: Html) {
   return html`<!doctype html>
@@ -48,37 +34,39 @@ export function notice(message: string, link?: { text: string; href: string }) {
   );
 }
 
-type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; owner: { repositories: Repository[]; proofs: Proof[] } | false };
+type Shown = Findings & {
+  /** The most a Night may spend, in dollars. */
+  nightlyBudget: number;
+  /** Null on the page a Visitor sees. */
+  owner: OwnersOwn | null;
+};
+
+type OwnersOwn = { repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
-export function page({ tasks, arms, runs, owner }: Evidence) {
-  const ours = runs.filter(isOurs);
-  const row = (task: Task, arm: Arm) => html`
-<tr>
-<th scope="row">${task.title}</th>
-<td><div class="squares">${runs.filter((run) => run.task === task.id && run.arm === arm.id && !isOurs(run)).map(square)}</div></td>
-${owner && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}
-</tr>`;
+export function page({ owner, ...shown }: Shown) {
+  const { verdict } = shown;
   return shell(
     "Canary",
-    html`<main>
-<h1>Canary</h1>
-<p class="lead">Watches the coding agent you pay for, on tasks from your own code.</p>
-<section id="evidence">
-<h2>The evidence</h2>
-${runs.length === 0 && html`<p>No runs yet.</p>`}
-${arms.map((arm) => html`
-<table>
-<caption>${describe(arm)}${passRate(runs.filter((run) => run.arm === arm.id))}</caption>
-<tbody>${tasks.map((task) => row(task, arm))}</tbody>
-</table>`)}
-${ours.length > 0 && html`<h3>Canary's own trouble</h3>
-<p>These runs failed because of the computer, the network or the connection to the model, not the agent. They aren't counted.</p>
-<ol class="troubles">${ours.map((run) => oursItem(run, tasks, arms))}</ol>`}
-</section>
-${owner && html`<section id="tasks">
-${owner.proofs.length > 0 && html`<h2>Tasks from your commits</h2>
-${owner.proofs.map(proofItem)}`}
+    html`<header id="first">
+${canary(verdict.state)}
+<h1>${verdict.sentence}</h1>
+<div class="action"></div>
+</header>
+<main>
+${evidence(shown, owner !== null)}
+${compared(shown)}
+${owner && ownersControls(owner)}
+${howItWorks(shown)}
+</main>
+<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
+  );
+}
+
+function ownersControls({ repositories, proofs }: OwnersOwn) {
+  return html`<section id="tasks">
+${proofs.length > 0 && html`<h2>Tasks from your commits</h2>
+${proofs.map(proofItem)}`}
 </section>
 <section>
 <h2>Find tasks in a repository</h2>
@@ -89,10 +77,7 @@ ${owner.proofs.map(proofItem)}`}
 <p>Canary works out how to install it and run its tests, and keeps the computer that worked. Every run of its tasks starts from that.</p>
 <form method="post" action="/repositories" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Build the Cage</button></form>
 </section>
-<section id="repositories">${owner.repositories.map(repositoryItem)}</section>`}
-</main>
-<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
-  );
+<section id="repositories">${repositories.map(repositoryItem)}</section>`;
 }
 
 /** The commits of a repository that would make good Tasks, or why there are none. */
@@ -176,27 +161,6 @@ ${built && html`${state !== "built" && html`<p>Its runs still start from the las
 </article>`;
 }
 
-function passRate(runs: Run[]) {
-  const scored = runs.filter((run) => run.outcome && !isOurs(run));
-  const passed = scored.filter((run) => run.outcome === "passed").length;
-  return scored.length > 0 && html`<br>${passed} of ${scored.length} ${scored.length === 1 ? "run" : "runs"} passed`;
-}
-
-function oursItem(run: Run, tasks: Task[], arms: Arm[]) {
-  const task = tasks.find(({ id }) => id === run.task)!;
-  const arm = arms.find(({ id }) => id === run.arm)!;
-  return html`<li>${square(run)}<div>${task.title}: ${run.note}<p>${describe(arm)} · ${when(run)}</p></div></li>`;
-}
-
-function square(run: Run) {
-  return html`<a class="run ${look(run)}" href="/runs/${run.id}" aria-label="Run ${run.id}: ${ending(run)}" title="${ending(run)}, ${when(run)}"></a>`;
-}
-
-const isOurs = (run: Run) => run.cause === "ours";
-const look = (run: Run) => (isOurs(run) ? "ours" : run.outcome ?? "running");
-const ending = (run: Run) => (run.cause && !isOurs(run) ? `${run.outcome}, ${run.cause}` : look(run));
-const when = (run: Run) => run.startedAt.slice(0, 16).replace("T", " ") + " UTC";
-
 const WHY: Record<Cause, string> = {
   refused: "The agent declined the task.",
   "gave up": "The agent stopped without changing anything.",
@@ -236,8 +200,8 @@ function numbers(run: Run) {
   return html`<dl>
 <div><dt>Turns</dt> <dd>${count(run.turns)}</dd></div>
 <div><dt>Tokens</dt> <dd>${count(run.tokensIn)} in, ${count(run.tokensCached)} from cache, ${count(run.tokensOut)} out</dd></div>
-<div><dt>Time</dt> <dd>${run.seconds === null ? "not reported" : `${run.seconds} s`}</dd></div>
-<div><dt>Cost</dt> <dd>$${(run.cost ?? 0).toFixed(5)}</dd></div>
+<div><dt>Time</dt> <dd>${run.seconds === null ? "not reported" : duration(run.seconds)}</dd></div>
+<div><dt>Cost</dt> <dd>${dollars(run.cost ?? 0)}</dd></div>
 <div><dt>Answered by</dt> <dd>${run.model ? html`${run.model} from ${run.upstream}` : "nothing"}</dd></div>
 </dl>`;
 }

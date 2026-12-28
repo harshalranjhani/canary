@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import { CURRENT, type Arm } from "./arms.ts";
+import { passing, type Script } from "./testing/fake-cage.ts";
+import { GREET, perchWith, readable } from "./testing/harness.ts";
+
+const PREVIOUS: Arm = { ...CURRENT, id: "previous", model: "deepseek/deepseek-v4.1-flash-1017" };
+const CURRENT_NAMED = "Claude Code 2.1.286 · deepseek-v4.1-flash-1214 · via OpenRouter (StepFun)";
+const PREVIOUS_NAMED = "Claude Code 2.1.286 · deepseek-v4.1-flash-1017 · via OpenRouter (StepFun)";
+const WAVE = { ...GREET, id: "wave", title: "Wave as well" };
+
+const failing = (): Script => ({ ...passing(), check: { outputs: { "target-exit": "1", "before-exit": "0" } } });
+const ours = (): Script => ({ refuseRestore: "sprite_not_running" });
+const december = (day: number) => `2026-12-${day}`;
+
+test("with no Runs the canary is Asleep, and says so in one sentence", async () => {
+  const { browser } = perchWith({});
+  const { canary, text } = await browser.firstScreen();
+  expect(canary).toBe("Asleep");
+  expect(text).toBe("No runs to judge yet");
+});
+
+test("the canary is Singing while the Nights match the Baseline, and Quiet once they don't", async () => {
+  const { browser, cage } = perchWith({});
+  for (let day = 10; day <= 17; day++) await browser.runOn(december(day));
+  expect(await browser.firstScreen()).toMatchObject({ canary: "Singing", text: "No change in 1 night across 1 task" });
+
+  cage.script = failing();
+  for (let day = 18; day <= 20; day++) await browser.runOn(december(day));
+  const { canary, text } = await browser.firstScreen();
+  expect(canary).toBe("Quiet");
+  expect(text).toStartWith("Quiet since 20 Dec: the pass rate fell from 100% to 25%");
+});
+
+test("the first screen has nothing to press yet, for the Owner as for a Visitor", async () => {
+  const { browser } = perchWith({});
+  for (const at of ["page", "owner"] as const) {
+    const { html } = await browser.firstScreen(at);
+    expect(html).toContain("<svg");
+    expect(html).not.toMatch(/<(a|button|input|h2)\b/);
+  }
+});
+
+test("the grid has a row for each Task and a column for each Night, with a square per Run", async () => {
+  const { browser, cage } = perchWith({ tasks: [GREET, WAVE] });
+  await browser.runOn(december(28));
+  await browser.runOn(december(28), 1);
+  cage.script = failing();
+  await browser.runOn(december(29));
+  await browser.runOn(december(29));
+  await browser.runOn(december(30), 1);
+
+  const rows = await browser.rows("evidence");
+  expect(rows).toContainEqual(["Night", "28 Dec", "29 Dec", "30 Dec"]);
+  expect(rows).toContainEqual(["Greet by name", "passed", "failed failed", ""]);
+  expect(rows).toContainEqual(["Wave as well", "passed", "", "failed"]);
+  expect(rows).toContainEqual(["Pass rate", "100%", "0%", "0%"]);
+});
+
+test("a Run that was Canary's own trouble is in neither the grid nor any figure", async () => {
+  const { browser, cage } = perchWith({});
+  await browser.runOn(december(28));
+  cage.script = ours();
+  await browser.runOn(december(29));
+  const rows = await browser.rows("evidence");
+  expect(rows).toContainEqual(["Greet by name", "passed", ""]);
+  expect(rows).toContainEqual(["Pass rate", "100%", ""]);
+  expect((await browser.section("compared")).text).toContain("1 of 1 run passed");
+  expect(await browser.ownTroubles()).toContain("sprite_not_running");
+});
+
+test("each agent has its own chart, with its Baseline as a band once the first seven Nights are in", async () => {
+  const { browser } = perchWith({ arms: [CURRENT, PREVIOUS] });
+  for (let day = 10; day <= 16; day++) await browser.runOn(december(day));
+  await browser.runOn(december(16), 1);
+  const { html, text } = await browser.section("evidence");
+  const [current, previous] = html.split("<figure").slice(1).map((figure: string) => ({ html: figure, text: readable(figure) }));
+  expect(current!.text).toContain(CURRENT_NAMED);
+  expect(current!.text).toContain("Baseline 100%");
+  expect(current!.html).toContain('class="band"');
+  expect(previous!.text).toContain(PREVIOUS_NAMED);
+  expect(previous!.text).toContain("No baseline yet");
+  expect(previous!.html).not.toContain('class="band"');
+  expect(text).toContain("10 points either side");
+});
+
+test("Compared shows each agent's pass rate, median time and median cost, with its Door", async () => {
+  const { browser, cage } = perchWith({ arms: [CURRENT, PREVIOUS] });
+  const took = (seconds: string, script: Script) => {
+    script.agent!.outputs!.seconds = seconds;
+    return script;
+  };
+  cage.script = took("4", passing());
+  await browser.runOn(december(28));
+  cage.script = took("10", passing());
+  await browser.runOn(december(28));
+  cage.script = took("90", failing());
+  await browser.runOn(december(28));
+
+  const rows = await browser.rows("compared");
+  expect(rows).toContainEqual([CURRENT_NAMED, "67% 2 of 3 runs passed", "10.0 s", "$0.00135"]);
+  expect(rows).toContainEqual([PREVIOUS_NAMED, "No runs yet", "", ""]);
+});
+
+test("the page ends with what is measured, through which Door, what it may cost and how long a change takes to confirm", async () => {
+  const { browser } = perchWith({ tasks: [GREET, WAVE], nightlyBudget: 0.4 });
+  const { text } = await browser.section("how");
+  expect(text).toContain("no test that passed before now fails");
+  expect(text).toContain("OpenRouter, pinned to StepFun");
+  expect(text).toContain("$0.40");
+  expect(text).toContain("40 nights");
+  expect(text).toContain("more than the 7 nights being compared");
+  expect(text).toContain("The tasks here were written by hand");
+  expect(await browser.rows("how")).toContainEqual(["Model keys that the measured agent can't read", "Connectors: the key never enters the Sprite"]);
+});
+
+test('the word "arm" is nowhere on the page, nor in an opened Run', async () => {
+  const { browser } = perchWith({ arms: [CURRENT, PREVIOUS] });
+  await browser.askForRun();
+  const [square] = await browser.settled();
+  const seen = [readable(await browser.home()), readable(await browser.home("owner")), (await browser.open(square!.href)).text];
+  for (const text of seen) expect(text).not.toMatch(/\barms?\b/i);
+});
+
+test("the page asks for nothing from anywhere but the Perch", async () => {
+  const { browser } = perchWith({});
+  const { html } = await browser.open("/");
+  const sources = [...html.matchAll(/<(?:link|script|img)[^>]*(?:href|src)="([^"]+)"/g)].map(([, source]) => source!);
+  expect(sources.length).toBeGreaterThan(0);
+  for (const source of sources) {
+    expect(source).toStartWith("/");
+    expect((await browser.open(source)).status).toBe(200);
+  }
+});

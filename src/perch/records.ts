@@ -25,6 +25,9 @@ export type Run = {
   upstream: string | null;
 };
 
+/** The date of the Night a Run belongs to: the day it began, while there is no schedule to say otherwise. */
+export const nightOf = (run: Run) => run.startedAt.slice(0, 10);
+
 export type Artifacts = { transcript: string; diff: string; testOutput: string };
 
 /** A repository of the Owner's, and how the Cage was last built for it. */
