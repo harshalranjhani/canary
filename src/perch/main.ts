@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { CHEAPEST, CURRENT, PREVIOUS } from "./arms.ts";
 import { startPerch } from "./perch.ts";
+import { spriteSchedule } from "./schedule.ts";
 import { spriteCage } from "./sprite-cage.ts";
 import { spriteEnv } from "./sprite-env.ts";
 import { readTasks } from "./tasks.ts";
@@ -16,13 +17,10 @@ if (!(nightlyBudget > 0)) throw new Error("CANARY_BUDGET is a number of dollars.
 async function scheduledZone() {
   for (let tries = 1; ; tries++) {
     try {
-      const { when } = JSON.parse(await spriteEnv("automation", "get", "canary-night")).data;
-      return (when.timezone as string | null) ?? "UTC";
+      const schedule = await spriteSchedule.read();
+      if (!schedule) console.error("No Night is scheduled, so days are counted in UTC.");
+      return schedule?.timeZone ?? "UTC";
     } catch (error) {
-      if (String(error).includes('"not_found"')) {
-        console.error("No Night is scheduled, so days are counted in UTC.");
-        return "UTC";
-      }
       // A guess would put Nights on the wrong day.
       if (tries === 5) throw error;
       await Bun.sleep(2000);
@@ -39,6 +37,7 @@ const perch = startPerch({
   arms: [CURRENT, PREVIOUS, CHEAPEST],
   nightlyBudget,
   timeZone: await scheduledZone(),
+  schedule: spriteSchedule,
   checkpointPerch: async () => void (await spriteEnv("checkpoint", "create", "--comment", "After a night")),
   pagePort: Number(PAGE_PORT ?? 8080),
   ownerPort: Number(OWNER_PORT ?? 8081),

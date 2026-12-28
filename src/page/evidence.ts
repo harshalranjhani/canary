@@ -13,7 +13,7 @@ export type Findings = { tasks: Task[]; arms: Arm[]; runs: Run[]; nights: Night[
 const FEW = 3;
 
 /** For each Arm, its pass rate by Night with the grid of its Tasks under it, one column a Night in both. */
-export function evidence({ tasks, arms, runs, nights, verdict }: Findings, controls: boolean) {
+export function evidence({ tasks, arms, runs, nights, verdict }: Findings) {
   const dates = [...new Set([...runs, ...nights].map(({ date }) => date))].sort();
   const notMade = nights.flatMap((night) => leftOut(night, runs));
   const ours = runs.filter(isOurs);
@@ -30,7 +30,7 @@ ${runs.length > 0 && html`<p class="faint">Each square is one run: an agent atte
 <ul class="key"><li><span class="run passed"></span> Passed</li><li><span class="run failed"></span> Failed</li><li><span class="run running"></span> Still going</li>
 ${NOT_MADE.map(([kind, text]) => notMade.some((one) => one.look === kind) && html`<li><span class="run ${kind}"></span> ${text}</li>`)}
 ${verdict.baselines.length > 0 && html`<li><span class="swatch"></span> Within ${LEAST_POINTS} points either side of the baseline</li>`}</ul>`}
-${shown.map((one) => watched({ ...one, notMade: notMade.filter(({ arm }) => arm === one.arm.id) }, tasks, dates, nights, controls))}
+${shown.map((one) => watched({ ...one, notMade: notMade.filter(({ arm }) => arm === one.arm.id) }, tasks, dates, nights))}
 ${ours.length > 0 && html`<details${ours.length <= FEW && html` open`}><summary class="trouble">Canary's own trouble: ${ours.length} ${ours.length === 1 ? "run" : "runs"} not counted</summary>
 <p>These runs failed because of the computer, the network or the connection to the model, not the agent.</p>
 <ol class="troubles">${ours.map((run) => oursItem(run, tasks, arms))}</ol></details>`}
@@ -62,7 +62,7 @@ function leftOut({ id, date, plan, state }: Night, runs: Run[]): NotMade[] {
 
 type Watched = { arm: Arm; runs: Run[]; baseline: Verdict["baselines"][number] | null; notMade: NotMade[] };
 
-function watched({ arm, runs, baseline, notMade }: Watched, tasks: Task[], dates: string[], nights: Night[], controls: boolean) {
+function watched({ arm, runs, baseline, notMade }: Watched, tasks: Task[], dates: string[], nights: Night[]) {
   const byDate = dates.map((date) => ({ date, runs: runs.filter((run) => run.date === date) }));
   const isIncomplete = (date: string) => nights.some((night) => night.date === date && night.state === "incomplete");
   const rates = byDate.map((of) => tally(of.runs.filter((run) => run.outcome)));
@@ -71,12 +71,11 @@ function watched({ arm, runs, baseline, notMade }: Watched, tasks: Task[], dates
 <figcaption>${describe(arm)}<br><span class="faint">${baseline ? `Baseline ${percent(baseline)}, from ${ofRuns(baseline)}` : `No baseline yet: it takes ${BASELINE_NIGHTS} nights`}</span></figcaption>
 <div class="nights" tabindex="0" role="group" aria-label="Runs by night">
 <table class="grid" style="--nights: ${dates.length}">
-${dates.length > 0 && html`<thead><tr><th scope="col">Night</th>${dates.map((date) => html`<th scope="col">${day(date)}${isIncomplete(date) && html`<br><span>not complete</span>`}</th>`)}${controls && html`<td></td>`}</tr></thead>`}
+${dates.length > 0 && html`<thead><tr><th scope="col">Night</th>${dates.map((date) => html`<th scope="col">${day(date)}${isIncomplete(date) && html`<br><span>not complete</span>`}</th>`)}</tr></thead>`}
 <tbody>
-${dates.length > 0 && html`<tr class="chart"><td><div class="axis"><span>100%</span><span>0%</span></div></td><td colspan="${dates.length}">${chart(rates, dates, baseline)}</td>${controls && html`<td></td>`}</tr>
-<tr class="rates"><th scope="row">Pass rate</th>${rates.map((rate) => html`<td>${rate.runs > 0 && percent(rate)}</td>`)}${controls && html`<td></td>`}</tr>`}
-${tasks.map((task) => html`<tr><th scope="row">${task.title}</th>${byDate.map((of) => html`<td>${of.runs.filter((run) => run.task === task.id).map(square)}${notMade.filter((one) => one.task === task.id && one.date === of.date).map(unmade)}</td>`)}
-${controls && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}</tr>`)}
+${dates.length > 0 && html`<tr class="chart"><td><div class="axis"><span>100%</span><span>0%</span></div></td><td colspan="${dates.length}">${chart(rates, dates, baseline)}</td></tr>
+<tr class="rates"><th scope="row">Pass rate</th>${rates.map((rate) => html`<td>${rate.runs > 0 && percent(rate)}</td>`)}</tr>`}
+${tasks.map((task) => html`<tr><th scope="row">${task.title}</th>${byDate.map((of) => html`<td>${of.runs.filter((run) => run.task === task.id).map(square)}${notMade.filter((one) => one.task === task.id && one.date === of.date).map(unmade)}</td>`)}</tr>`)}
 </tbody>
 </table>
 </div>

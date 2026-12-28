@@ -43,11 +43,12 @@ test("the first screen has nothing to press yet, for the Owner as for a Visitor"
 test("the grid has a row for each Task and a column for each Night, with a square per Run", async () => {
   const { browser, cage } = perchWith({ tasks: [GREET, WAVE] });
   await browser.runOn(december(28));
-  await browser.runOn(december(28), 1);
-  cage.script = failing();
+  // Greet by name fails in both of the next day's Nights; Wave as well is lost to Canary's own trouble.
+  cage.scriptFor = (run) => (run < 2 ? undefined : run % 2 === 0 ? failing() : ours());
   await browser.runOn(december(29));
   await browser.runOn(december(29));
-  await browser.runOn(december(30), 1);
+  cage.scriptFor = (run) => (run % 2 === 0 ? ours() : failing());
+  await browser.runOn(december(30));
 
   const rows = await browser.rows("evidence");
   expect(rows).toContainEqual(["Night", "28 Dec", "29 Dec", "30 Dec"]);
@@ -69,9 +70,9 @@ test("a Run that was Canary's own trouble is in neither the grid nor any figure"
 });
 
 test("each agent has its own chart, with its Baseline as a band once the first seven Nights are in", async () => {
-  const { browser } = perchWith({ arms: [CURRENT, PREVIOUS] });
+  const { browser, cage } = perchWith({ arms: [CURRENT, PREVIOUS] });
+  cage.scriptFor = (run) => (run % 2 === 1 && run < 13 ? ours() : undefined);
   for (let day = 10; day <= 16; day++) await browser.runOn(december(day));
-  await browser.runOn(december(16), 1);
   const { html, text } = await browser.section("evidence");
   const [current, previous] = html.split("<figure").slice(1).map((figure: string) => ({ html: figure, text: readable(figure) }));
   expect(current!.text).toContain(CURRENT_NAMED);
@@ -89,6 +90,8 @@ test("Compared shows each agent's pass rate, median time and median cost, with i
     script.agent!.outputs!.seconds = seconds;
     return script;
   };
+  // Every Run of the second agent's is lost to Canary's own trouble.
+  cage.scriptFor = (run) => (run % 2 === 1 ? ours() : undefined);
   cage.script = took("4", passing());
   await browser.runOn(december(28));
   cage.script = took("10", passing());

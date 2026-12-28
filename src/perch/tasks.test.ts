@@ -92,13 +92,12 @@ test("only proven Tasks can be run", async () => {
   const { browser, cage, perch } = await built([FIRST, BY_NAME, NOTHING_NEW]);
   await browser.askForTask(NAME, "Explain how to greet the world");
   await browser.proven();
-  expect(await browser.home("owner")).not.toContain("Run now");
   expect(await browser.home()).not.toContain("Explain how to greet the world");
 
-  const [, id] = (await browser.home("owner")).match(/\/commit\/(\w{40})/)!;
   cage.log = [];
-  const body = new URLSearchParams({ task: `${NAME}@${id}`, arm: "current" });
-  expect((await fetch(new URL("/runs", perch.owner), { method: "POST", body })).status).toBe(404);
+  const refused = await browser.askForRun();
+  expect(refused.status).toBe(409);
+  expect(readable(await refused.text())).toContain("There are no tasks to run yet");
   expect(cage.log).toEqual([]);
 
   await browser.askForTask(NAME, "Greet people by name");

@@ -189,7 +189,7 @@ test("a build and a Run don't share the Cage", async () => {
   await other.browser.askForRun();
   const build = await other.browser.askForBuild("owner/greeter");
   expect(build.status).toBe(409);
-  expect(readable(await build.text())).toContain("A run is already under way");
+  expect(readable(await build.text())).toContain("A night's runs are under way");
 });
 
 test("without GitHub or OpenRouter, the Owner gets the link that connects it", async () => {

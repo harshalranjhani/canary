@@ -57,13 +57,12 @@ async function replaceSections() {
   if (trouble && troubleOpen !== undefined) trouble.open = troubleOpen;
   // A grid that was at its latest Night stays there when another one is added.
   nights().forEach((grid, i) => (grid.scrollLeft = scrolled[i] ?? grid.scrollWidth));
-  if (held && !document.activeElement?.matches("a, button"))
-    [...document.querySelectorAll("#evidence :is(a, button)")].find((thing) => nameOf(thing) === held)?.focus({ preventScroll: true });
+  if (held && !document.activeElement?.matches("a"))
+    [...document.querySelectorAll("#evidence a")].find((thing) => nameOf(thing) === held)?.focus({ preventScroll: true });
 }
 
-/** What a square or a button is for, which stays the same when the page around it is replaced. */
+/** What a square opens, which stays the same when the page around it is replaced. */
 function nameOf(thing) {
-  if (!thing?.closest("#evidence")) return null;
-  return thing.href ?? (thing.form ? new URLSearchParams(new FormData(thing.form)).toString() : null);
+  return thing?.closest("#evidence") ? (thing.href ?? null) : null;
 }
 setTimeout(refresh, 2000);

@@ -3,6 +3,7 @@ import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
 import type { Artifacts, Proof, Repository, Run } from "../perch/records.ts";
+import type { Schedule } from "../perch/schedule.ts";
 import type { Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
 import { compared, evidence, type Findings } from "./evidence.ts";
@@ -43,7 +44,7 @@ type Shown = Findings & {
   owner: OwnersOwn | null;
 };
 
-type OwnersOwn = { repositories: Repository[]; proofs: Proof[] };
+type OwnersOwn = { schedule: Schedule | null | "unreadable"; repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
 export function page({ owner, ...shown }: Shown) {
@@ -56,13 +57,32 @@ ${canary(verdict.state)}
 <div class="action"></div>
 </header>
 <main>
-${evidence(shown, owner !== null)}
+${owner && yourControls(owner.schedule, shown.nightlyBudget)}
+${evidence(shown)}
 ${compared(shown)}
 ${owner && ownersControls(owner)}
 ${howItWorks(shown)}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
+}
+
+function yourControls(schedule: OwnersOwn["schedule"], budget: number) {
+  return html`<section id="controls">
+<h2>Your controls</h2>
+<form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes."}</p>
+<button>Run now</button></form>
+<form method="post" action="/settings"><p>${whenNightsStart(schedule)} A change counts from the next night.</p>
+<div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${budget.toFixed(2)}" required></label>
+${schedule !== null && schedule !== "unreadable" && html`<label>Run time <input type="time" name="time" value="${schedule.time}" required></label>`}
+<button>Save</button></div></form>
+</section>`;
+}
+
+function whenNightsStart(schedule: OwnersOwn["schedule"]) {
+  if (schedule === "unreadable") return "Canary couldn't read its schedule just now, so the run time can't be changed here.";
+  if (schedule === null) return "No night is scheduled, so runs are made only when you ask for them.";
+  return `Nights start by themselves at the run time, in ${schedule.timeZone}.`;
 }
 
 function ownersControls({ repositories, proofs }: OwnersOwn) {

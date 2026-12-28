@@ -27,6 +27,7 @@ test("a Night has each Task attempted by each Arm, one after another, and is a n
   await browser.runOn("2026-12-28");
   cage.log = [];
   cage.jobs = [];
+  checkpoints.length = 0;
   expect(await browser.nightOn("2026-12-29")).toBe("Night of 29 Dec: 6 runs planned within $5.00, 6 begun.");
 
   expect(cage.log).toEqual(Array(6).fill(["restore built", "agent", "check"]).flat());
@@ -36,7 +37,7 @@ test("a Night has each Task attempted by each Arm, one after another, and is a n
 
   const rows = await browser.rows("evidence");
   expect(rows).toContainEqual(["Night", "28 Dec", "29 Dec"]);
-  expect(rows.filter(([title]) => title === "Wave as well")).toEqual(Array(3).fill(["Wave as well", "", "passed"]));
+  expect(rows.filter(([title]) => title === "Wave as well")).toEqual(Array(3).fill(["Wave as well", "passed", "passed"]));
   expect(checkpoints).toHaveLength(1);
 });
 

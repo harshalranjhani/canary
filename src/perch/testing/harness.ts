@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CURRENT, type Arm } from "../arms.ts";
 import type { Cage } from "../cage.ts";
 import { startPerch, type Perch } from "../perch.ts";
+import type { NightSchedule, Schedule } from "../schedule.ts";
 import type { WrittenTask } from "../tasks.ts";
 import { FakeCage, passing, type Script } from "./fake-cage.ts";
 import { fakeGitHub, type Repository } from "./repository.ts";
@@ -80,6 +81,25 @@ function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
   return server.url.origin;
 }
 
+/** The schedule a Perch keeps on the platform, which the Owner's machine made. */
+class FakeSchedule implements NightSchedule {
+  /** What the platform says when it refuses a change. */
+  refuse: string | null = null;
+  unreadable = false;
+
+  constructor(public now: Schedule | null) {}
+
+  async read() {
+    if (this.unreadable) throw new Error("bridge_error");
+    return this.now;
+  }
+
+  async setTime(time: string) {
+    if (this.refuse) throw new Error(this.refuse);
+    this.now = { ...this.now!, time };
+  }
+}
+
 export type Setup = {
   /** What the fake Cage does, unless another Cage is given. */
   script?: Script;
@@ -121,6 +141,7 @@ export function perchWith({
   /** When the Perch itself was checkpointed. */
   const checkpoints: string[] = [];
   const cage = new FakeCage(script);
+  const schedule = new FakeSchedule({ time: "02:30", timeZone });
   const perch = startPerch({
     cage: other ?? cage,
     bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github }),
@@ -130,6 +151,7 @@ export function perchWith({
     arms,
     nightlyBudget,
     timeZone,
+    schedule,
     checkpointPerch: async () => void checkpoints.push(new Date().toISOString()),
     pagePort: 0,
     ownerPort: 0,
@@ -137,7 +159,7 @@ export function perchWith({
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, asked, checkpoints, browser: new Browser(perch) };
+  return { cage, perch, schedule, asked, checkpoints, browser: new Browser(perch) };
 }
 
 const OURS = /<ol class="troubles">.*?<\/ol>/s;
@@ -170,15 +192,28 @@ class Browser {
     );
   }
 
-  /** Presses a "Run now" on the Owner's copy of the page: the first, or the one so many further on. */
-  async askForRun(which = 0) {
-    const html = await this.home("owner");
-    const form = [...html.matchAll(/<form[^>]*action="(\/runs)"[^>]*>(.*?)<\/form>/gs)][which];
-    if (!form) throw new Error("the Owner has nothing to press");
+  /** Presses "Run now" on the Owner's copy of the page. */
+  async askForRun() {
+    return this.press("/runs");
+  }
+
+  /** Fills in one of the forms on the Owner's copy of the page, as their browser would, and sends it. */
+  async press(action: string, filledIn: Record<string, string> = {}) {
+    const form = (await this.home("owner")).match(new RegExp(`<form method="post" action="${action}".*?</form>`, "s"))?.[0];
+    if (!form) throw new Error(`the Owner has no form for ${action}`);
     const fields = new URLSearchParams();
-    for (const [, name, value] of form[2]!.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)"/g))
-      fields.append(name!, value!);
-    return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: fields });
+    for (const [, name, value] of form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)) fields.set(name!, value!);
+    for (const [name, value] of Object.entries(filledIn)) {
+      if (!fields.has(name)) throw new Error(`the form for ${action} has no ${name}`);
+      fields.set(name, value);
+    }
+    return fetch(new URL(action, this.perch.owner), { method: "POST", body: fields, headers: { "sec-fetch-site": "same-origin" } });
+  }
+
+  /** What the settings form holds, by the name of each field. */
+  async settings() {
+    const form = (await this.home("owner")).match(/<form method="post" action="\/settings".*?<\/form>/s)?.[0] ?? "";
+    return Object.fromEntries([...form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
   }
 
   /** Asks for a Night, as the schedule does. */
@@ -207,10 +242,10 @@ class Browser {
     return readable((await this.home()).match(/<p id="last-night">.*?<\/p>/s)?.[0] ?? "").trim();
   }
 
-  /** Has one Run made on a date, and waits for it to end. */
-  async runOn(date: string, which = 0) {
+  /** Has the Owner press "Run now" on a date, and waits for the Runs to end. */
+  async runOn(date: string) {
     setSystemTime(new Date(`${date}T02:30:00Z`));
-    await this.askForRun(which);
+    await this.askForRun();
     await this.settled();
   }
 
@@ -289,8 +324,9 @@ class Browser {
     return readable(await this.home()).match(/\d+ of \d+ runs? passed/)?.[0] ?? "";
   }
 
-  /** Waits until no square is still running, as page.js does. */
+  /** Waits until no Night is under way, and gives every square there is. */
   async settled() {
+    await this.nightOver();
     for (let i = 0; i < 500; i++) {
       const squares = await this.squares();
       if (squares.length && squares.every((s) => s.state !== "running")) return squares;

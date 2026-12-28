@@ -93,8 +93,7 @@ test("Runs are still there after the Perch restarts", async () => {
 test("a Visitor sees no control and can't ask for a Run", async () => {
   const { browser, cage, perch } = perchWith({ script: passing() });
   expect(await browser.home()).not.toContain("<form method=\"post\"");
-  const body = new URLSearchParams({ task: "greet-by-name", arm: "current" });
-  const response = await fetch(new URL("/runs", perch.page), { method: "POST", body });
+  const response = await fetch(new URL("/runs", perch.page), { method: "POST" });
   expect(response.status).toBe(404);
   expect(await browser.squares()).toEqual([]);
   expect(cage.log).toEqual([]);
@@ -169,7 +168,7 @@ test("only one Run happens at a time, since there is one Cage", async () => {
   await browser.askForRun();
   const second = await browser.askForRun();
   expect(second.status).toBe(409);
-  expect(readable(await second.text())).toContain("A run is already under way");
+  expect(readable(await second.text())).toContain("A night's runs are under way");
   expect(await browser.squares()).toHaveLength(1);
   expect(cage.log).toEqual(["restore built", "agent"]);
 });

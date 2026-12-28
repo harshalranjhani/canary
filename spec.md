@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, and a Night runs on a schedule.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, and the Owner can start one and change its budget and time.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -512,6 +512,14 @@ An Owner control: pick any model the Owner's connectors offer, and Canary runs i
 
 Shown only to the Owner, on the Owner service's own copy of the page: run now, try a model, add a repository, change the budget, make the page public (shown as a command to copy, since the perch holds no right to do it), and whether Visitors may run the drill. The setup screen is described under [Setup](#setup) and is built from the same parts.
 
+How the first of them were built (ticket 14, 28 December 2026):
+
+- **Run now** starts a night at once: planned, limited to the nightly budget and shown like any other. It is a night of its own, so the scheduled one still comes. If OpenRouter isn't connected the Owner gets the link that connects it, and no night is recorded.
+- **The budget** is kept in the records. `CANARY_BUDGET` is only what it is until the Owner first changes it. A night under way keeps the budget it began with.
+- **The run time** is kept by the schedule alone, like the time zone, so the page can't show a time that isn't the real one. The perch reads it each time the Owner opens the page (about 5 ms) and changes it with `sprite-env automation update canary-night --cron …`. Without a schedule the page says so and offers no run time, since only the Fly CLI can make one with a time zone.
+- **Requests from other sites are refused.** A browser signed in to Fly would carry the Owner's login along to a request made by another site's page, the public page included. So the Owner service refuses any action whose `Sec-Fetch-Site` isn't the same origin (or whose `Origin` isn't its own host, where a browser doesn't send that), and no other site can show the page in a frame. The schedule's own request has neither header.
+- Tried on one real Sprite (since destroyed), with no cage, so no model was called: the time changed from 02:30 to 08:09 with the zone kept, the schedule's own request started a night on the changed budget, and both services answered 302 to Fly's login from outside. Pressing the controls in a browser through Fly's login was not tried.
+
 ### The look
 
 - Near-monochrome. Canary yellow is the only accent, and belongs to the bird and the primary button. Outcome colours in the grid are muted so they don't compete.
@@ -556,7 +564,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
-| `settings` | Budget, run time, whether Visitors may run the drill |
+| `settings` | Budget, whether Visitors may run the drill. The run time is kept by the schedule |
 
 ## The repository
 

@@ -7,6 +7,7 @@ import { findCandidates } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
 import { planNight, stillFits } from "./planner.ts";
+import type { NightSchedule, Schedule } from "./schedule.ts";
 import { Records, type Night, type Run } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
@@ -27,10 +28,11 @@ export type PerchOptions = {
   /** The hand-written Tasks. */
   tasks: WrittenTask[];
   arms: Arm[];
-  /** The most a Night may spend, in dollars. */
+  /** The most a Night may spend, in dollars, until the Owner changes it on the page. */
   nightlyBudget: number;
   /** Where the Owner is, as in "Asia/Kolkata": it says which day a Night belongs to. */
   timeZone: string;
+  schedule: NightSchedule;
   /** Checkpoints the Perch itself, records and all. Done after each Night. */
   checkpointPerch(): Promise<void>;
   pagePort: number;
@@ -47,6 +49,9 @@ export type Perch = { page: string; owner: string; stop(): Promise<void> };
 const COPYING_SECONDS = 15 * 60;
 /** Enough to write down how a Night ended and checkpoint the Perch, which can then sleep. */
 const CLOSING_SECONDS = 60;
+
+/** Longer than reading the schedule takes. The page shows without it when the platform is slow to answer. */
+const SCHEDULE_MS = 5000;
 
 /** Where each connector a Run needs is, by name. */
 type Doors = Map<string, string>;
@@ -72,29 +77,13 @@ export function startPerch(options: PerchOptions): Perch {
   /** The day it is where the Owner is, as in "2026-12-30". */
   const today = () => new Date().toLocaleDateString("en-CA", { timeZone: options.timeZone });
 
+  const nightlyBudget = () => records.budget() ?? options.nightlyBudget;
+
   /** Where a connector is, or the answer that tells the Owner how to connect it. */
   async function connect(name: string) {
     const connector = await findConnector(options.bridge, name);
     if ("missing" in connector) return html(notice(connector.missing, { text: `Connect ${name}`, href: connector.link }), 409);
     return connector;
-  }
-
-  async function runNow(request: Request) {
-    const form = await request.formData();
-    const task = records.tasks().find((t) => t.id === form.get("task"));
-    const arm = records.arms().find((a) => a.id === form.get("arm"));
-    if (!task || !arm) return html(notice("There is no such task or agent."), 404);
-
-    const door = await connect(arm.door);
-    if (door instanceof Response) return door;
-    const ownDoor = await connect(OWN_AGENT.door);
-    if (ownDoor instanceof Response) return ownDoor;
-
-    const busy = whatIsUnderWay();
-    if (busy) return html(notice(busy), 409);
-
-    void makeRun(task, arm, new Map([[arm.door, door.baseUrl], [OWN_AGENT.door, ownDoor.baseUrl]]), { date: today(), night: null });
-    return Response.redirect("/", 303);
   }
 
   /** Has one Run made, and files it. */
@@ -108,14 +97,29 @@ export function startPerch(options: PerchOptions): Perch {
     if (!jobs.signal.aborted) records.finish(id, finished);
   }
 
+  /** What the Owner's "Run now" asks for: a Night that starts at once, or the reason it can't. */
+  async function runNow() {
+    const tasks = records.tasks();
+    if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
+    const doors: Doors = new Map();
+    for (const name of doorsNeeded()) {
+      const door = await connect(name);
+      if (door instanceof Response) return door;
+      doors.set(name, door.baseUrl);
+    }
+    const busy = whatIsUnderWay();
+    if (busy) return html(notice(busy), 409);
+    return beginNight(tasks, doors, null);
+  }
+
   /** What the schedule asks for each night. */
   async function startNight() {
-    const [tasks, arms, budget] = [records.tasks(), records.arms(), options.nightlyBudget];
+    const tasks = records.tasks();
     if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
 
     const doors: Doors = new Map();
     let missing: string | null = null;
-    for (const name of new Set([...arms.map(({ door }) => door), OWN_AGENT.door])) {
+    for (const name of doorsNeeded()) {
       const connector = await findConnector(options.bridge, name);
       if ("missing" in connector) missing = connector.missing;
       else doors.set(name, connector.baseUrl);
@@ -124,9 +128,15 @@ export function startPerch(options: PerchOptions): Perch {
     // The schedule asks again when it gets this answer, so a Night waits for whatever is under way.
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), 503);
+    return beginNight(tasks, doors, missing);
+  }
 
+  const doorsNeeded = () => new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door]);
+
+  /** Plans a Night and leaves it to run. */
+  function beginNight(tasks: Task[], doors: Doors, missing: string | null) {
+    const [arms, budget, date] = [records.arms(), nightlyBudget(), today()];
     const plan = planNight({ tasks, arms, runs: records.runs(), budget });
-    const date = today();
     const id = records.beginNight({ date, budget, plan });
     void carryOutNight({ id, date, budget, plan, tasks, arms, doors, missing });
     return Response.redirect("/", 303);
@@ -247,11 +257,44 @@ export function startPerch(options: PerchOptions): Perch {
     return new Response(text + "\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
 
-  function showPage(controls: boolean) {
+  /** When Nights start, null if they don't, or "unreadable". */
+  async function readSchedule(): Promise<Schedule | null | "unreadable"> {
+    try {
+      const late = Bun.sleep(SCHEDULE_MS).then(() => Promise.reject(new Error("The platform took too long to answer.")));
+      return await Promise.race([options.schedule.read(), late]);
+    } catch (error) {
+      console.error("Reading the schedule:", error);
+      return "unreadable";
+    }
+  }
+
+  /** Changes what the next Night may spend, and when it starts. One under way keeps the budget it began with. */
+  async function changeSettings(request: Request) {
+    const form = await request.formData();
+    const budget = Math.round(Number(form.get("budget")) * 100) / 100;
+    if (!(budget > 0 && budget < Infinity)) return html(notice("Give the nightly budget in dollars, one cent or more."), 400);
+
+    // The form has no run time while there is no schedule to change.
+    const time = form.get("time");
+    if (time !== null) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) return html(notice("Give the run time as hours and minutes, like 02:30."), 400);
+      const now = await readSchedule();
+      const same = now !== null && now !== "unreadable" && now.time === time;
+      try {
+        if (!same) await options.schedule.setTime(String(time));
+      } catch (error) {
+        return html(notice(`The run time couldn't be changed, so nothing was saved: ${error instanceof Error ? error.message : error}`), 502);
+      }
+    }
+    records.saveBudget(budget);
+    return Response.redirect("/", 303);
+  }
+
+  function showPage(schedule?: Schedule | null | "unreadable") {
     const tasks = records.tasks();
     const arms = records.arms();
     const runs = records.runs();
-    const budget = options.nightlyBudget;
+    const budget = nightlyBudget();
     // Each Arm attempts each Task of the plan once.
     const tasksTonight = planNight({ tasks, arms, runs, budget }).length / arms.length;
     const found = verdict({
@@ -262,7 +305,8 @@ export function startPerch(options: PerchOptions): Perch {
       tasks,
       runsPerNight: tasksTonight,
     });
-    const owner = controls ? { repositories: records.repositories(), proofs: records.proofs() } : null;
+    // Only the Owner's copy is given the schedule.
+    const owner = schedule !== undefined ? { schedule, repositories: records.repositories(), proofs: records.proofs() } : null;
     return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight, owner }));
   }
 
@@ -294,19 +338,20 @@ export function startPerch(options: PerchOptions): Perch {
 
   const pageService = Bun.serve({
     port: options.pagePort,
-    routes: { ...shared, "/": { GET: () => showPage(false) } },
+    routes: { ...shared, "/": { GET: () => showPage() } },
     fetch: missing,
   });
   const ownerService = Bun.serve({
     port: options.ownerPort,
     routes: {
       ...shared,
-      "/": { GET: () => showPage(true) },
-      "/runs": { POST: runNow },
-      "/nights": { POST: startNight },
-      "/tasks": { POST: makeTask },
+      "/": { GET: async () => showPage(await readSchedule()) },
+      "/runs": { POST: ownersOwn(runNow) },
+      "/nights": { POST: ownersOwn(startNight) },
+      "/settings": { POST: ownersOwn(changeSettings) },
+      "/tasks": { POST: ownersOwn(makeTask) },
       "/candidates": { GET: showCandidates },
-      "/repositories": { POST: buildNow },
+      "/repositories": { POST: ownersOwn(buildNow) },
       "/repositories/:owner/:name/canary.yml": { GET: canaryYml },
     },
     fetch: missing,
@@ -323,14 +368,34 @@ export function startPerch(options: PerchOptions): Perch {
   };
 }
 
+/** Refuses an action asked for by another site's page: a browser signed in to Fly would carry the Owner's login along. */
+function ownersOwn(action: (request: Request) => Promise<Response>) {
+  return async (request: Request) =>
+    isFromElsewhere(request) ? html(notice("Only the Owner's own page can ask for this."), 403) : action(request);
+}
+
+/** The schedule's own request has neither header. */
+function isFromElsewhere({ headers }: Request) {
+  const site = headers.get("sec-fetch-site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = headers.get("origin");
+  return origin !== null && URL.parse(origin)?.host !== headers.get("host");
+}
+
 /** Tells the Owner what GitHub's trouble was. */
 function sayWhy(error: unknown) {
   if (error instanceof GitHubError) return html(notice(error.message), error.status);
   throw error;
 }
 
+const HTML_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  // Another site can't show the Owner's controls inside its own page and have them pressed there.
+  "content-security-policy": "frame-ancestors 'self'",
+};
+
 function html(body: string, status = 200) {
-  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+  return new Response(body, { status, headers: HTML_HEADERS });
 }
 
 function asset(name: string) {

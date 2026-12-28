@@ -13,7 +13,7 @@ export type Run = {
   startedAt: string;
   /** The day it began where the Owner is, or, in a Night, the day the Night did. */
   date: string;
-  /** The Night that planned it. Null for one the Owner asked for by itself. */
+  /** The Night that planned it. Null for one made outside a Night. */
   night: number | null;
   /** Null while the Run is still going. */
   outcome: Finished["outcome"] | null;
@@ -101,6 +101,7 @@ const SCHEMA = `
     run integer primary key references runs (id),
     transcript text not null, diff text not null, testOutput text not null
   );
+  create table if not exists settings (name text primary key, value not null); -- what the Owner changed
 `;
 
 /** Everything Canary remembers, in one SQLite file on the Perch. */
@@ -214,6 +215,16 @@ export class Records {
         .query("insert into artifacts (run, transcript, diff, testOutput) values (?, ?, ?, ?)")
         .run(id, transcript, diff, testOutput);
     })();
+  }
+
+  /** The most a Night may spend, in dollars, or null while the Owner hasn't changed it. */
+  budget() {
+    const row = this.db.query("select value from settings where name = 'budget'").get() as { value: number } | null;
+    return row && row.value;
+  }
+
+  saveBudget(budget: number) {
+    this.db.query("insert or replace into settings values ('budget', ?)").run(budget);
   }
 
   repositories(): Repository[] {
