@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, the Owner can start one and change its budget and time, and a new Owner is taken through setup to a first comparison. The model can be made worse on purpose, to watch the canary go Quiet; no real weaker model has been tried yet.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, the Owner can start one and change its budget and time, and a new Owner is taken through setup to a first comparison. The model can be made worse on purpose, to watch the canary go Quiet; no real weaker model has been tried yet. The page can be made public, and shows only outcomes for a private repository.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -189,6 +189,17 @@ A new Canary's page is private. When the Owner makes it public:
 
 - for a public repository, everything is shown: requests, transcripts, diffs, test output;
 - for a private repository, only outcomes are shown: the verdict, the chart, the grid and the causes. No request text, transcript, diff or test output.
+
+How it was built (ticket 18, 28 December 2026):
+
+- **Making it public** is the command from [Item 9](#item-9-a-public-page-beside-a-private-owner-service), shown under "Your controls" with a copy button. The perch reads `exposure` each time the Owner opens the page, and shows the command that changes it from what it is now. It takes its own name and the organisation's from the page's `public_url`.
+- **The page service reads the records through one filter**, [src/perch/outcomes.ts](src/perch/outcomes.ts), and has nothing else to read. What the filter leaves out can't be asked for at any address, a drill's runs included.
+- **A private repository's task is called "Task 3"**, because its title is the first line of its request. Also left out are the repository's name, the proofs, and the note beside a run's cause, which can quote what the agent printed. A Song that says such a title isn't offered to Visitors or played for them.
+- **Compared stays**, since pass rate, median time and median cost say nothing of the code. A single run's turns, tokens and cost are left out.
+- **It goes by repository.** With one public and one private, only the private one's tasks are limited. Hand-written tasks are always open.
+- **Private until GitHub says otherwise.** Canary asks when it builds the cage, before it reads a commit for a task, and at the start of each night. So a repository made private on GitHub can stay open here until the next night. If GitHub can't be asked, its last answer stands.
+- **For a public repository**, Visitors also see the tasks made from its commits with what the proof found, rejected ones included, and how the cage was built for it.
+- Tried on one real Sprite (since destroyed), with no cage and no model called: the page's own two commands took it from private (302) to public (200) and back, and the Owner service answered 302 throughout. `-o` took the organisation's name from the address as well as `personal`.
 
 ## What it does, step by step
 

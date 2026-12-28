@@ -13,7 +13,6 @@ export type Commands = { install: string; test: string };
 
 /** What building the Cage for a repository found out. */
 export type Built = Commands & {
-  private: boolean;
   /** The commit it was built at. */
   commit: string;
   checkpoint: string;
@@ -38,6 +37,8 @@ export type BuildPlan = JobPlan & {
   modelUrl: string;
   /** The checkpoint of a Cage with no repository in it. */
   empty: string;
+  /** Told whether the repository is private, before anything else is read from it. */
+  sawVisibility(isPrivate: boolean): void;
   /** Every Arm the checkpoint has to serve. */
   arms: Arm[];
 };
@@ -53,7 +54,7 @@ export async function buildCage(plan: BuildPlan): Promise<Built> {
   await step("Checking the Cage's network", () => checkLocked(plan));
 
   await cage.stayAwake(THINKING_SECONDS);
-  const { copy, commit, isPrivate } = await step("Reading the repository", () => read(github));
+  const { copy, commit } = await step("Reading the repository", () => read(plan));
   try {
     const tests = copy.files.filter((filename) => isTest({ filename }));
     if (!tests.length) throw new BuildError("Testing", "The repository has no test files.");
@@ -63,16 +64,17 @@ export async function buildCage(plan: BuildPlan): Promise<Built> {
     const checkpoint = `${github.repository.replace(/[^a-z\d]+/gi, "-").toLowerCase()}-${Date.now().toString(36)}`;
     await step("Checkpointing the Cage", () => cage.checkpoint(checkpoint));
     await step("Checking the Cage's network", () => checkLocked(plan));
-    return { ...commands, private: isPrivate, commit, checkpoint, agent };
+    return { ...commands, commit, checkpoint, agent };
   } finally {
     await copy.remove();
   }
 }
 
-async function read(github: GitHub) {
+async function read({ github, sawVisibility }: BuildPlan) {
   const about = await github.about();
+  sawVisibility(about.private);
   const { sha, commit } = await github.commit(about.default_branch);
-  return { copy: await copyRepository(github, sha, commit.tree.sha), commit: sha, isPrivate: about.private };
+  return { copy: await copyRepository(github, sha, commit.tree.sha), commit: sha };
 }
 
 /** Has Canary's own agent propose commands until a pair works, telling it each time what went wrong. */

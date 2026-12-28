@@ -21,9 +21,9 @@ const WEEK_MS = 6.5 * 24 * 60 * 60 * 1000;
 const HAIR = 1e-9;
 
 /** Decides which Runs a Night makes: each Task it takes is for every Arm, and those that waited longest go first. */
-export function planNight({ tasks, ...known }: Known & { tasks: Task[] }): Planned[] {
+export function planNight({ tasks, ...known }: Known & { tasks: Pick<Task, "id">[] }): Planned[] {
   const lastTurn = new Map(known.runs.filter((run) => run.night !== null).map((run) => [run.task, run.id]));
-  const turn = (task: Task) => lastTurn.get(task.id) ?? 0;
+  const turn = (task: Pick<Task, "id">) => lastTurn.get(task.id) ?? 0;
   const plan: Planned[] = [];
   let sum = 0;
   for (const task of tasks.toSorted((a, b) => turn(a) - turn(b))) {

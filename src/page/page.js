@@ -49,7 +49,7 @@ for (const button of document.querySelectorAll("[data-copy]")) {
       button.textContent = "Copied";
       setTimeout(() => (button.textContent = "Copy"), 2000);
     } catch {
-      // The browser wouldn't, so the command is selected for the Visitor to copy.
+      // The browser wouldn't, so the command is selected for the reader to copy.
       getSelection().selectAllChildren(command);
     }
   });

@@ -1,5 +1,5 @@
 import type { Arm } from "../perch/arms.ts";
-import type { Task } from "../perch/tasks.ts";
+import type { ShownTask } from "../perch/tasks.ts";
 import { LEAST_POINTS, RECENT_NIGHTS, type Verdict } from "../perch/verdict.ts";
 import { html } from "./html.ts";
 
@@ -17,7 +17,7 @@ const SPRITES = [
   ["A real project's database and services", "Docker inside the Sprite, kept in the checkpoint"],
 ];
 
-type Plan = { tasks: Task[]; arms: Arm[]; verdict: Verdict; nightlyBudget: number; tasksTonight: number };
+type Plan = { tasks: ShownTask[]; arms: Arm[]; verdict: Verdict; nightlyBudget: number; tasksTonight: number };
 
 const DAYS_A_WEEK = 7;
 
@@ -32,7 +32,7 @@ function turns(all: number, tonight: number) {
 
 export function howItWorks({ tasks, arms, verdict: { nightsToConfirm }, nightlyBudget, tasksTonight }: Plan) {
   const doors = [...new Set(arms.map((arm) => `${arm.door}, pinned to ${arm.upstream.name}`))];
-  const byHand = tasks.filter((task) => !("repository" in task)).length;
+  const byHand = tasks.filter((task) => !("repository" in task || "withheld" in task)).length;
   const fromWhere =
     byHand === 0 ? "" : byHand === tasks.length ? " The tasks here were written by hand." : ` ${byHand} of the ${tasks.length} tasks here were written by hand; the rest come from a repository's history.`;
   return html`<section id="how">

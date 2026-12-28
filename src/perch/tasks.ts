@@ -36,6 +36,10 @@ export type WrittenTask = AnyTask & {
 
 export type Task = CommitTask | WrittenTask;
 
+/** All there is to show Visitors of a Task from a private repository. Its title is only a number. */
+export type WithheldTask = Pick<AnyTask, "id" | "title"> & { withheld: true };
+export type ShownTask = Task | WithheldTask;
+
 /** Reads the hand-written Tasks: one folder each, with task.json, start/ and tests/. */
 export async function readTasks(folder: string): Promise<WrittenTask[]> {
   const tasks: WrittenTask[] = [];

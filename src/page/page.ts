@@ -5,7 +5,8 @@ import type { Cause } from "../perch/cause.ts";
 import { VISITORS_DRILLS_A_DAY } from "../perch/drill.ts";
 import type { AnyRun, Artifacts, Night, Proof, Repository, Setup } from "../perch/records.ts";
 import type { ScheduleSeen } from "../perch/schedule.ts";
-import type { Task } from "../perch/tasks.ts";
+import type { Sharing } from "../perch/sharing.ts";
+import type { ShownTask, Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
 import { compared, evidence, type Findings } from "./evidence.ts";
 import { howItWorks } from "./how-it-works.ts";
@@ -45,6 +46,8 @@ type Shown = Findings & {
   song: Night["id"] | null;
   /** Whether whoever is looking may make the model worse, and there are Runs to hold that against. */
   mayDrill: boolean;
+  repositories: Repository[];
+  proofs: Proof[];
   /** Null on the page a Visitor sees. */
   owner: OwnersOwn | null;
 };
@@ -52,9 +55,12 @@ type Shown = Findings & {
 /** The model the drill swaps in, and whether Visitors may press the button. */
 export type DrillSettings = { model: string; visitors: boolean };
 
-type OwnersOwn = { schedule: ScheduleSeen; setup: Setup | null; drill: DrillSettings; repositories: Repository[]; proofs: Proof[] };
+/** What the Owner's controls show that the platform keeps. */
+export type PlatformSeen = { schedule: ScheduleSeen; sharing: Sharing | "unreadable" };
 
-/** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
+type OwnersOwn = PlatformSeen & { setup: Setup | null; drill: DrillSettings };
+
+/** The page. The Owner's copy also has the controls. */
 export function page({ owner, song, mayDrill, ...shown }: Shown) {
   const { verdict } = shown;
   return shell(
@@ -62,13 +68,13 @@ export function page({ owner, song, mayDrill, ...shown }: Shown) {
     html`<header id="first">
 ${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
-<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner ? wayToSetup(owner, !mayDrill) : html`<button${!mayDrill && html` class="primary"`} popovertarget="get-your-own">Get your own Canary</button>`}</div>
+<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner ? wayToSetup(owner.setup, shown.proofs, !mayDrill) : html`<button${!mayDrill && html` class="primary"`} popovertarget="get-your-own">Get your own Canary</button>`}</div>
 </header>
 <main>
-${owner && yourControls(owner, shown.nightlyBudget)}
+${owner && yourControls(owner, shown)}
 ${evidence(shown)}
 ${compared(shown)}
-${owner && repositoriesAndTasks(owner)}
+${repositoriesAndTasks(shown, owner !== null)}
 ${howItWorks(shown)}
 </main>
 ${owner === null && getYourOwn}
@@ -91,22 +97,43 @@ const getYourOwn = html`<div id="get-your-own" popover role="dialog" aria-labell
 </div>`;
 
 /** Shown until setup has led to a comparison, or the Owner has proven a Task without it. */
-function wayToSetup({ setup, proofs }: OwnersOwn, primary: boolean) {
+function wayToSetup(setup: Setup | null, proofs: Proof[], primary: boolean) {
   const words: Record<Setup["state"], string | null> = { preparing: "See how setup is going", stopped: "Setup stopped: see why", started: null };
   const text = setup ? words[setup.state] : proofs.some(({ state }) => state === "proven") ? null : "Set up your Canary";
   return text && html`<a class="button${primary && " primary"}" href="/setup">${text}</a>`;
 }
 
-function yourControls({ schedule, drill }: OwnersOwn, budget: number) {
+function yourControls({ schedule, sharing, drill }: OwnersOwn, { nightlyBudget, repositories }: Pick<Shown, "nightlyBudget" | "repositories">) {
   return html`<section id="controls">
 <h2>Your controls</h2>
 <form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes, unless these runs last more than two hours past its time."}</p>
 <button>Run now</button></form>
 <form method="post" action="/budget"><p>The most a night may spend. A change counts from the next night.</p>
-<div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${budget.toFixed(2)}" required></label> <button>Save</button></div></form>
+<div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${nightlyBudget.toFixed(2)}" required></label> <button>Save</button></div></form>
 ${runTime(schedule)}
 ${drillSettings(drill)}
+${whoSees(sharing, repositories)}
 </section>`;
+}
+
+/** Whether the page is public, and the one command that changes it: the Perch holds no right to do that. */
+function whoSees(sharing: PlatformSeen["sharing"], repositories: Repository[]) {
+  if (sharing === "unreadable") return html`<div id="sharing"><p>Canary couldn't see whether your page is public just now. Reload to ask again.</p></div>`;
+  const { isPublic, address, perch, organisation } = sharing;
+  const command = `fly sprites config update -o ${organisation} ${perch} --url-auth ${isPublic ? "sprite" : "public"}`;
+  const now = isPublic
+    ? html`Your page is public: anyone can open <a href="${address}">${address}</a>. To make it private again, run this on your own computer, then reload.`
+    : "Your page is private: opening it takes a Fly login. To make it public, run this on your own computer, then reload. Your controls stay private.";
+  const privateOnes = repositories.filter((repository) => repository.isPrivate).map(({ name }) => name);
+  const outcomesOnly = `Of ${new Intl.ListFormat("en-GB").format(privateOnes)}, which ${privateOnes.length === 1 ? "is" : "are"} private, Visitors see outcomes only: no request, transcript, diff or test output.`;
+  return html`<div id="sharing"><p>${now}${privateOnes.length > 0 && ` ${outcomesOnly}`}</p>
+${copied(command)}
+</div>`;
+}
+
+/** A command to run elsewhere. The script shows the button, which does nothing without it. */
+function copied(command: string) {
+  return html`<div class="copy"><code>${command}</code> <button type="button" data-copy hidden>Copy</button></div>`;
 }
 
 function drillSettings({ model, visitors }: DrillSettings) {
@@ -125,12 +152,16 @@ function runTime(schedule: ScheduleSeen) {
 <div class="ask"><label>Run time <input type="time" name="time" value="${time}" required></label> <button>Save</button></div></form>`;
 }
 
-function repositoriesAndTasks({ repositories, proofs }: OwnersOwn) {
+function repositoriesAndTasks({ repositories, proofs }: Pick<Shown, "repositories" | "proofs">, forOwner: boolean) {
   return html`<section id="tasks">
-${proofs.length > 0 && html`<h2>Tasks from your commits</h2>
-${proofs.map(proofItem)}`}
+${proofs.length > 0 && html`<h2>Tasks from ${forOwner ? "your " : ""}commits</h2>
+${proofs.map((proof) => proofItem(proof, forOwner))}`}
 </section>
-<section>
+${forOwner && findAndBuild}
+<section id="repositories">${!forOwner && repositories.length > 0 && html`<h2>Where the tasks come from</h2>`}${repositories.map(repositoryItem)}</section>`;
+}
+
+const findAndBuild = html`<section>
 <h2>Find tasks in a repository</h2>
 <form action="/candidates" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Find tasks</button></form>
 </section>
@@ -138,9 +169,7 @@ ${proofs.map(proofItem)}`}
 <h2>Build the Cage for a repository</h2>
 <p>Canary works out how to install it and run its tests, and keeps the computer that worked. Every run of its tasks starts from that.</p>
 <form method="post" action="/repositories" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Build the Cage</button></form>
-</section>
-<section id="repositories">${repositories.map(repositoryItem)}</section>`;
-}
+</section>`;
 
 /** The commits of a repository that would make good Tasks, or why there are none. */
 export function candidatesPage(repository: string, search: Search) {
@@ -193,14 +222,14 @@ function makeTask(repository: string, commit: string, text: string) {
 
 const PROOF_STATE = { proving: "being proven", proven: "proven", rejected: "rejected", failed: "couldn't be proven" };
 
-function proofItem({ task, state, note, output }: Proof) {
+function proofItem({ task, state, note, output }: Proof, forOwner: boolean) {
   return html`<article class="${state}">
 <h3>${task.title}: ${PROOF_STATE[state]}</h3>
 <p>${state === "proving" ? "Running its tests three times without the fix and three times with it. No model is involved." : note}</p>
 ${output && html`<details><summary>What the tests printed</summary><pre>${output}</pre></details>`}
 <details><summary>Request</summary><p class="request">${task.request}</p>${original(task)}</details>
 <p><a href="https://github.com/${task.repository}/commit/${task.commit}">The commit</a> in ${task.repository}</p>
-${state === "failed" && makeTask(task.repository, task.commit, "Try again")}
+${forOwner && state === "failed" && makeTask(task.repository, task.commit, "Try again")}
 </article>`;
 }
 
@@ -237,7 +266,7 @@ const WHY: Record<Cause, string> = {
   ours: "This run is Canary's own trouble, not the agent's, so it isn't counted.",
 };
 
-type Opened = { run: AnyRun; task: Task; arm: Arm; artifacts: Artifacts | null; drill: number | null };
+type Opened = { run: AnyRun; task: ShownTask; arm: Arm; artifacts: Artifacts | null; drill: number | null };
 
 /** One Run in full. `drill` is the drill it was part of, if it was. */
 export function runPage({ run, task, arm, artifacts, drill }: Opened) {
@@ -250,9 +279,7 @@ export function runPage({ run, task, arm, artifacts, drill }: Opened) {
 ${drill && html`<p>Part of a drill, so it counts towards nothing.</p>`}
 ${run.cause && html`<p>${WHY[run.cause]} ${run.note}</p>`}
 ${artifacts && numbers(run)}
-<h3>Request</h3>
-<p class="request">${task.request}</p>
-${original(task)}
+${"withheld" in task ? html`<p>The repository is private, so what was asked, done and printed is for its owner only.</p>` : asked(task)}
 ${artifacts && html`
 <h3>Transcript</h3>
 ${transcript(artifacts.transcript)}
@@ -262,6 +289,12 @@ ${artifacts.diff ? html`<pre>${artifacts.diff}</pre>` : html`<p>The agent change
 <pre>${artifacts.testOutput}</pre>`}
 </article></main>`,
   );
+}
+
+function asked(task: Task) {
+  return html`<h3>Request</h3>
+<p class="request">${task.request}</p>
+${original(task)}`;
 }
 
 function numbers(run: AnyRun) {

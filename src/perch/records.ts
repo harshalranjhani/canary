@@ -83,6 +83,8 @@ export type Repository = {
   /** Why the latest try failed, and what the Cage printed. */
   note: string | null;
   output: string | null;
+  /** As GitHub last said, or true while it hasn't. */
+  isPrivate: boolean;
   /** Null until the Cage has been built once. */
   built: (Built & { at: string }) | null;
 };
@@ -421,8 +423,8 @@ export class Records {
   repositories(): Repository[] {
     const rows = this.db.query("select * from repos order by rowid").all() as any[];
     return rows.map(({ name, state, note, output, builtAt, private: isPrivate, ...built }) => ({
-      ...{ name, state, note, output },
-      built: builtAt && { ...built, private: Boolean(isPrivate), at: builtAt },
+      ...{ name, state, note, output, isPrivate: isPrivate !== 0 },
+      built: builtAt && { ...built, at: builtAt },
     }));
   }
 
@@ -439,14 +441,18 @@ export class Records {
       .run(name);
   }
 
-  finishBuild(name: string, { install, test, checkpoint, private: isPrivate, commit, agent }: Built) {
+  saveVisibility(name: string, isPrivate: boolean) {
+    this.db.query("update repos set private = ? where name = ?").run(isPrivate, name);
+  }
+
+  finishBuild(name: string, { install, test, checkpoint, commit, agent }: Built) {
     this.db
       .query(
-        `update repos set state = 'built', install = $install, test = $test, checkpoint = $checkpoint, private = $isPrivate,
+        `update repos set state = 'built', install = $install, test = $test, checkpoint = $checkpoint,
            "commit" = $commit, agent = $agent, builtAt = $at
          where name = $name`,
       )
-      .run({ name, install, test, checkpoint, isPrivate, commit, agent, at: new Date().toISOString() });
+      .run({ name, install, test, checkpoint, commit, agent, at: new Date().toISOString() });
   }
 
   failBuild(name: string, note: string, output: string) {

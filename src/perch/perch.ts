@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { drillPage, WHY_REPLAYED, type WhyReplayed } from "../page/drill.ts";
-import { candidatesPage, notice, page, runPage } from "../page/page.ts";
+import { candidatesPage, notice, page, runPage, type PlatformSeen } from "../page/page.ts";
 import { setupPage, setupProgressPage, type SeenConnector } from "../page/setup.ts";
 import { WEAKER_MODELS, type Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
@@ -11,12 +11,14 @@ import { asItWas, drillBaseline, judgeDrill, planDrill, visitorsLimit, weaken } 
 import { eachOf } from "./each-of.ts";
 import { GitHub, GitHubError, isRepositoryName, ownRepositories } from "./github.ts";
 import { likelyCost, planNight, stillFits } from "./planner.ts";
-import type { NightSchedule, ScheduleSeen } from "./schedule.ts";
+import type { NightSchedule } from "./schedule.ts";
 import { Records, type Drill, type Night, type Run, type Setup, type ToSetUp } from "./records.ts";
+import { asVisitorsSee, type Shown } from "./outcomes.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
 import { attempt, type JobPlan } from "./runner.ts";
+import type { PageSharing } from "./sharing.ts";
 import { sing, SONG_SECONDS, wordsOf } from "./song.ts";
 import { commitTaskId, packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
@@ -38,6 +40,7 @@ export type PerchOptions = {
   /** Where the Owner is, as in "Asia/Kolkata": it says which day a Night belongs to. */
   timeZone: string;
   schedule: NightSchedule;
+  sharing: PageSharing;
   /** Checkpoints the Perch itself, records and all. Done after each Night. */
   checkpointPerch(): Promise<void>;
   pagePort: number;
@@ -55,8 +58,8 @@ const COPYING_SECONDS = 15 * 60;
 /** Enough to make the Song, write down how a Night ended and checkpoint the Perch, which can then sleep. */
 const CLOSING_SECONDS = SONG_SECONDS + 60;
 
-/** Longer than reading the schedule takes. The page shows without it when the platform is slow to answer. */
-const SCHEDULE_MS = 5000;
+/** Longer than the platform takes to say something of this Sprite. The page shows without it when the platform is slow to answer. */
+const PLATFORM_MS = 5000;
 
 /** How many of the Arms the first comparison is between. They are listed with the one being watched first, then the one before it. */
 const COMPARED_FIRST = 2;
@@ -81,6 +84,8 @@ export function startPerch(options: PerchOptions): Perch {
   for (const task of options.tasks) records.saveTask(task);
   for (const arm of options.arms) records.saveArm(arm);
   records.closeInterrupted();
+  /** All that the page service reads. */
+  const forVisitors = asVisitorsSee(records);
   const stopping = new AbortController();
   const { cage, pollMs, waitSeconds } = options;
   const jobs: JobPlan = { cage, pollMs, waitSeconds, signal: stopping.signal };
@@ -151,6 +156,7 @@ export function startPerch(options: PerchOptions): Perch {
   async function carryOutNight(night: NightPlan) {
     let end: Pick<Night, "state" | "note">;
     try {
+      await lookAtRepositories();
       if (night.missing) throw new Error(night.missing);
       end = { state: "finished", note: await makeRuns(night) };
     } catch (error) {
@@ -175,9 +181,9 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** The Song of the last Night that ended, as long as it says what the page says now. */
-  function songNow(nights: Night[], found: ReturnType<typeof findings>) {
+  function songNow(shown: Shown, nights: Night[], found: ReturnType<typeof findings>) {
     const night = nights.findLast(({ state }) => state !== "running");
-    return night && records.songWords(night.id) === wordsOf({ ...found, night }) ? night.id : null;
+    return night && shown.songWords(night.id) === wordsOf({ ...found, night }) ? night.id : null;
   }
 
   /** Makes a Night's Runs one after another, and says why if it left any out. */
@@ -287,13 +293,32 @@ export function startPerch(options: PerchOptions): Perch {
 
   async function carryOutBuild(github: GitHub, modelUrl: string) {
     try {
-      const built = await buildCage({ ...jobs, empty: options.checkpoint, github, modelUrl, arms: records.arms() });
+      const sawVisibility = (isPrivate: boolean) => sawRepository(github, isPrivate);
+      const built = await buildCage({ ...jobs, empty: options.checkpoint, github, modelUrl, arms: records.arms(), sawVisibility });
       if (!jobs.signal.aborted) records.finishBuild(github.repository, built);
     } catch (error) {
       if (jobs.signal.aborted) return;
       const output = error instanceof BuildError ? error.output : "";
       records.failBuild(github.repository, error instanceof Error ? error.message : String(error), output);
     }
+  }
+
+  function sawRepository({ repository }: GitHub, isPrivate: boolean) {
+    if (!jobs.signal.aborted) records.saveVisibility(repository, isPrivate);
+  }
+
+  /** Asks GitHub whether a repository is private now. Asked before more is read of it, and before each Night. */
+  async function lookAtRepository(github: GitHub) {
+    sawRepository(github, (await github.about()).private);
+  }
+
+  /** A Night can do without GitHub; what it said last then stands. */
+  async function lookAtRepositories() {
+    const names = records.repositories().map(({ name }) => name);
+    const trouble = (error: unknown) => console.error("Asking whether a repository is private:", error);
+    if (names.length === 0) return;
+    const connector = await findConnector(options.bridge, "GitHub").catch(trouble);
+    if (connector && "baseUrl" in connector) await eachOf(names, (name) => lookAtRepository(new GitHub(connector, name)).catch(trouble));
   }
 
   const isProven = (task: CommitTask) => records.proofs().some(({ task: { id }, state }) => id === task.id && state === "proven");
@@ -310,7 +335,7 @@ export function startPerch(options: PerchOptions): Perch {
     const connector = await connect("GitHub");
     if (connector instanceof Response) return connector;
     const github = new GitHub(connector, name);
-    const task = await readTask(github, sha, built).catch(sayWhy);
+    const task = await lookAtRepository(github).then(() => readTask(github, sha, built)).catch(sayWhy);
     if (task instanceof Response) return task;
     if (!task) return html(notice("Nothing came before this commit, so a task would have nothing to start from."), 409);
 
@@ -493,6 +518,7 @@ export function startPerch(options: PerchOptions): Perch {
     const { state, note, built } = records.repository(repository)!;
     if (state !== "built") throw new Error(note!);
 
+    await lookAtRepository(github);
     // Read before any is proven, so that trouble with GitHub shows early.
     const read = (await eachOf(candidates, ({ sha }) => readTask(github, sha, built!))).filter((task) => task !== null);
     for (const task of read) {
@@ -522,22 +548,13 @@ export function startPerch(options: PerchOptions): Perch {
     return { id, date, budget, plan, tasks, arms, doors, missing: null };
   }
 
-  /** What Canary worked out for a repository, as a file the Owner can keep. */
-  function canaryYml({ params }: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) {
-    const name = `${params.owner}/${params.name}`;
-    const built = records.repository(name)?.built;
-    if (!built) return html(notice(`The Cage hasn't been built for ${name} yet.`), 404);
-    const { install, test, agent, commit, checkpoint, at } = built;
-    const text = Bun.YAML.stringify({ repository: name, install, test, agent, commit, checkpoint, built: at }, null, 2);
-    return new Response(text + "\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
-  }
-
-  async function readSchedule(): Promise<ScheduleSeen> {
+  /** Asks the platform what the Owner's controls show, which it keeps itself. */
+  async function readPlatform<T>(read: () => Promise<T>): Promise<T | "unreadable"> {
     try {
-      const late = Bun.sleep(SCHEDULE_MS).then(() => Promise.reject(new Error("The platform took too long to answer.")));
-      return await Promise.race([options.schedule.read(), late]);
+      const late = Bun.sleep(PLATFORM_MS).then(() => Promise.reject(new Error("The platform took too long to answer.")));
+      return await Promise.race([read(), late]);
     } catch (error) {
-      console.error("Reading the schedule:", error);
+      console.error("Asking the platform:", error);
       return "unreadable";
     }
   }
@@ -574,10 +591,8 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** Everything seen so far, and what it comes to. */
-  function findings() {
-    const tasks = records.tasks();
-    const arms = records.arms();
-    const runs = records.runs();
+  function findings(shown: Shown = records) {
+    const [tasks, arms, runs] = [shown.tasks(), shown.arms(), shown.runs()];
     const budget = nightlyBudget();
     // Each Arm attempts each Task of the plan once.
     const tasksTonight = planNight({ tasks, arms, runs, budget }).length / arms.length;
@@ -592,23 +607,24 @@ export function startPerch(options: PerchOptions): Perch {
     return { tasks, arms, runs, tasksTonight, nightlyBudget: budget, verdict: found };
   }
 
-  /** The page, with the controls and what only the Owner sees when it is for them. */
-  function showPage(forOwner: { schedule: ScheduleSeen } | null) {
-    const found = findings();
-    const nights = records.nights();
-    const song = songNow(nights, found);
+  /** The page, with the controls when it is for the Owner. */
+  function showPage(forOwner: PlatformSeen | null) {
+    const shown = forOwner ? records : forVisitors;
+    const found = findings(shown);
+    const nights = shown.nights();
+    const song = songNow(shown, nights, found);
     const visitors = records.visitorsMayDrill();
     const drill = { model: weaken(found.arms[0]!, records.weakerModel()).model, visitors };
     const mayDrill = (forOwner !== null || visitors) && found.runs.length > 0;
-    const owner = forOwner ? { ...forOwner, drill, setup: setupNow(), repositories: records.repositories(), proofs: records.proofs() } : null;
-    return html(page({ ...found, nights, song, mayDrill, owner }));
+    const owner = forOwner ? { ...forOwner, drill, setup: setupNow() } : null;
+    return html(page({ ...found, nights, song, mayDrill, repositories: shown.repositories(), proofs: shown.proofs(), owner }));
   }
 
-  function showDrill(request: Bun.BunRequest<"/drills/:id">) {
-    const found = records.drills().find(({ id }) => id === Number(request.params.id));
+  function showDrill(shown: Shown, request: Bun.BunRequest<"/drills/:id">) {
+    const found = shown.drills().find(({ id }) => id === Number(request.params.id));
     if (!found) return html(notice("There is no such drill."), 404);
-    const itsRuns = records.drillRuns().filter((run) => run.drill === found.id);
-    const tasks = records.tasks();
+    const itsRuns = shown.drillRuns().filter((run) => run.drill === found.id);
+    const tasks = shown.tasks();
     const { searchParams } = new URL(request.url);
     // The address says when the replay began, so everybody who watches one has their own.
     const began = Number(searchParams.get("replay"));
@@ -618,25 +634,35 @@ export function startPerch(options: PerchOptions): Perch {
     return html(drillPage({ ...asItWas(found, itsRuns, Date.now() - began), tasks, replayed }));
   }
 
-  function showDrillRun(id: string) {
-    const run = records.drillRuns().find((one) => one.id === Number(id));
+  function showDrillRun(shown: Shown, id: string) {
+    const run = shown.drillRuns().find((one) => one.id === Number(id));
     if (!run) return html(notice("There is no such run."), 404);
-    const task = records.tasks().find((t) => t.id === run.task)!;
-    const { weaker } = records.drills().find((one) => one.id === run.drill)!;
-    return html(runPage({ run, task, arm: weaker, artifacts: records.drillArtifacts(run.id), drill: run.drill }));
+    const task = shown.tasks().find((t) => t.id === run.task)!;
+    const { weaker } = shown.drills().find((one) => one.id === run.drill)!;
+    return html(runPage({ run, task, arm: weaker, artifacts: shown.drillArtifacts(run.id), drill: run.drill }));
   }
 
-  function showRun(id: string) {
-    const run = records.run(Number(id));
+  function showRun(shown: Shown, id: string) {
+    const run = shown.run(Number(id));
     if (!run) return html(notice("There is no such run."), 404);
-    const task = records.tasks().find((t) => t.id === run.task)!;
-    const arm = records.arms().find((a) => a.id === run.arm)!;
-    return html(runPage({ run, task, arm, artifacts: records.artifacts(run.id), drill: null }));
+    const task = shown.tasks().find((t) => t.id === run.task)!;
+    const arm = shown.arms().find((a) => a.id === run.arm)!;
+    return html(runPage({ run, task, arm, artifacts: shown.artifacts(run.id), drill: null }));
   }
 
-  function playSong({ params, headers }: Bun.BunRequest<"/songs/:night">) {
-    const audio = records.songAudio(Number(params.night));
+  function playSong(shown: Shown, { params, headers }: Bun.BunRequest<"/songs/:night">) {
+    const audio = shown.songAudio(Number(params.night));
     return audio ? inParts(audio, "audio/mpeg", headers.get("range")) : html(notice("There is no such song."), 404);
+  }
+
+  /** What Canary worked out for a repository, as a file anyone who may see it can keep. */
+  function canaryYml(shown: Shown, { params }: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) {
+    const name = `${params.owner}/${params.name}`;
+    const built = shown.repositories().find((one) => one.name.toLowerCase() === name.toLowerCase())?.built;
+    if (!built) return html(notice("There is no such file. It comes with a Cage built for the repository."), 404);
+    const { install, test, agent, commit, checkpoint, at } = built;
+    const text = Bun.YAML.stringify({ repository: name, install, test, agent, commit, checkpoint, built: at }, null, 2);
+    return new Response(text + "\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
 
   async function showCandidates(request: Request, server: Bun.Server<undefined>) {
@@ -650,26 +676,36 @@ export function startPerch(options: PerchOptions): Perch {
     return search instanceof Response ? search : html(candidatesPage(repository, search));
   }
 
-  const shared = {
-    "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(request.params.id) },
-    "/songs/:night": { GET: playSong },
-    "/drills/:id": { GET: showDrill },
-    "/drill-runs/:id": { GET: (request: Bun.BunRequest<"/drill-runs/:id">) => showDrillRun(request.params.id) },
+  /** What both services have, each made from what its readers may see. */
+  const reading = (shown: Shown) => ({
+    "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(shown, request.params.id) },
+    "/songs/:night": { GET: (request: Bun.BunRequest<"/songs/:night">) => playSong(shown, request) },
+    "/drills/:id": { GET: (request: Bun.BunRequest<"/drills/:id">) => showDrill(shown, request) },
+    "/drill-runs/:id": { GET: (request: Bun.BunRequest<"/drill-runs/:id">) => showDrillRun(shown, request.params.id) },
+    "/repositories/:owner/:name/canary.yml": {
+      GET: (request: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) => canaryYml(shown, request),
+    },
     "/style.css": { GET: () => asset("style.css") },
     "/page.js": { GET: () => asset("page.js") },
-  };
+  });
   const missing = () => html(notice("There is nothing here."), 404);
 
   const pageService = Bun.serve({
     port: options.pagePort,
-    routes: { ...shared, "/": { GET: () => showPage(null) }, "/drill": { POST: () => startDrill("Visitor") } },
+    routes: { ...reading(forVisitors), "/": { GET: () => showPage(null) }, "/drill": { POST: () => startDrill("Visitor") } },
     fetch: missing,
   });
   const ownerService = Bun.serve({
     port: options.ownerPort,
     routes: {
-      ...shared,
-      "/": { GET: async () => showPage({ schedule: await readSchedule() }) },
+      ...reading(records),
+      "/": {
+        GET: async () => {
+          const { schedule, sharing } = options;
+          const seen = [readPlatform(() => schedule.read()), readPlatform(() => sharing.read())] as const;
+          return showPage({ schedule: await seen[0], sharing: await seen[1] });
+        },
+      },
       "/setup": { GET: showSetup, POST: ownersOwn(startSetup) },
       "/runs": { POST: ownersOwn(() => startNight("Owner")) },
       "/nights": { POST: ownersOwn(() => startNight("schedule")) },
@@ -681,7 +717,6 @@ export function startPerch(options: PerchOptions): Perch {
       "/tasks": { POST: ownersOwn(makeTask) },
       "/candidates": { GET: showCandidates },
       "/repositories": { POST: ownersOwn(buildNow) },
-      "/repositories/:owner/:name/canary.yml": { GET: canaryYml },
     },
     fetch: missing,
   });

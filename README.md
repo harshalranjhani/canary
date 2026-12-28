@@ -22,4 +22,6 @@ A new Owner starts at `/setup` on their own copy of the page: connect GitHub and
 
 The page shows whether the canary is Singing, Quiet or Asleep, with one sentence saying why, then the evidence by Night, the agents compared, and how it is kept honest. With Deepgram connected, pressing the canary plays the Song: the last Night's report, spoken.
 
+The page is private until the Owner makes it public, with a command their controls show. Visitors then see everything of a public repository, and only the outcomes of a private one.
+
 Run the tests with `bun test`. There is nothing to install.

@@ -38,7 +38,9 @@ type Detail = {
 export function fakeGitHub(repository: Repository) {
   const { dir, details, pulls } = build(repository.commits);
   const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args]).stdout;
-  const { name, issues = {}, isPrivate = false, others = [], refuses } = repository;
+  const { name, issues = {}, others = [], refuses } = repository;
+  // A test can change it while the Perch runs.
+  const isPrivate = () => repository.isPrivate ?? false;
   const issue = (n: number) => {
     const { pull, ...text } = issues[n]!;
     return { number: n, ...text, ...(pull && { pull_request: {} }) };
@@ -47,10 +49,10 @@ export function fakeGitHub(repository: Repository) {
   const remove = () => rmSync(dir, { recursive: true });
   const answer = (path: string, query: URLSearchParams): Response => {
     if (path === "/user/repos") {
-      const all = [name, ...others].map((full_name) => ({ full_name, private: full_name === name && isPrivate }));
+      const all = [name, ...others].map((full_name) => ({ full_name, private: full_name === name && isPrivate() }));
       return Response.json(paged(all, query));
     }
-    if (path === `/repos/${name}`) return Response.json({ private: isPrivate, default_branch: "main" });
+    if (path === `/repos/${name}`) return Response.json({ private: isPrivate(), default_branch: "main" });
     // GitHub sends whoever wants a tarball on to another host.
     if (path === "/codeload")
       return new Response(new Uint8Array(git("archive", "--format=tar.gz", "--prefix=owner-repository/", query.get("commit")!)));

@@ -1,7 +1,7 @@
 import { describeModel } from "../perch/arms.ts";
 import { judgeDrill } from "../perch/drill.ts";
 import type { Drill, DrillRun } from "../perch/records.ts";
-import type { Task } from "../perch/tasks.ts";
+import type { ShownTask } from "../perch/tasks.ts";
 import { day, isCounted, percent, tally } from "../perch/verdict.ts";
 import { canary } from "./canary.ts";
 import { chart, ofRuns, square, unmade } from "./evidence.ts";
@@ -17,7 +17,7 @@ export const WHY_REPLAYED = {
 };
 export type WhyReplayed = keyof typeof WHY_REPLAYED;
 
-type Watched = { drill: Drill; runs: DrillRun[]; tasks: Task[]; replayed: { why: WhyReplayed | null } | null };
+type Watched = { drill: Drill; runs: DrillRun[]; tasks: ShownTask[]; replayed: { why: WhyReplayed | null } | null };
 
 /** A drill as it goes, or as it went. It has the first screen's shape: the canary, one sentence, and the three squares. */
 export function drillPage({ drill, runs, tasks, replayed }: Watched) {

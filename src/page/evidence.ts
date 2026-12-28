@@ -2,13 +2,13 @@ import { describe, type Arm } from "../perch/arms.ts";
 import { median } from "../perch/median.ts";
 import type { Planned } from "../perch/planner.ts";
 import type { AnyRun, Night, Run } from "../perch/records.ts";
-import type { Task } from "../perch/tasks.ts";
+import type { ShownTask } from "../perch/tasks.ts";
 import { BASELINE_NIGHTS, day, LEAST_POINTS, percent, tally, type Tally, type Verdict } from "../perch/verdict.ts";
 import { html } from "./html.ts";
 import { dollars, duration, ending, isOurs, look, when } from "./wording.ts";
 
 /** What Canary has seen, and what it makes of it. */
-export type Findings = { tasks: Task[]; arms: Arm[]; runs: Run[]; nights: Night[]; verdict: Verdict };
+export type Findings = { tasks: ShownTask[]; arms: Arm[]; runs: Run[]; nights: Night[]; verdict: Verdict };
 
 /** More of Canary's own trouble than this is folded away, so that it can't push the comparison off the page. */
 const FEW = 3;
@@ -27,7 +27,11 @@ export function evidence({ tasks, arms, runs, nights, verdict }: Findings) {
 <h2>The evidence</h2>
 ${nights.length > 0 && lastNight(nights.at(-1)!, runs)}
 ${runs.length === 0 && html`<p>No runs yet.</p>`}
-${runs.length > 0 && html`<p class="faint">Each square is one run: an agent attempting one task once. Open one to see what it was asked, what it did and what the tests said.</p>
+${runs.length > 0 && html`<p class="faint">Each square is one run: an agent attempting one task once. ${
+    tasks.some((task) => "withheld" in task)
+      ? "Open one to see how it ended. A task from a private repository has a number for its name, and what was asked, done and printed is for its owner only."
+      : "Open one to see what it was asked, what it did and what the tests said."
+  }</p>
 <ul class="key"><li><span class="run passed"></span> Passed</li><li><span class="run failed"></span> Failed</li><li><span class="run running"></span> Still going</li>
 ${NOT_MADE.map(([kind, text]) => notMade.some((one) => one.look === kind) && html`<li><span class="run ${kind}"></span> ${text}</li>`)}
 ${verdict.baselines.length > 0 && html`<li><span class="swatch"></span> Within ${LEAST_POINTS} points either side of the baseline</li>`}</ul>`}
@@ -63,7 +67,7 @@ function leftOut({ id, date, plan, state }: Night, runs: Run[]): NotMade[] {
 
 type Watched = { arm: Arm; runs: Run[]; baseline: Verdict["baselines"][number] | null; notMade: NotMade[] };
 
-function watched({ arm, runs, baseline, notMade }: Watched, tasks: Task[], dates: string[], nights: Night[]) {
+function watched({ arm, runs, baseline, notMade }: Watched, tasks: ShownTask[], dates: string[], nights: Night[]) {
   const byDate = dates.map((date) => ({ date, runs: runs.filter((run) => run.date === date) }));
   const isIncomplete = (date: string) => nights.some((night) => night.date === date && night.state === "incomplete");
   const rates = byDate.map((of) => tally(of.runs.filter((run) => run.outcome)));
@@ -125,10 +129,10 @@ export function compared({ arms, runs }: Pick<Findings, "arms" | "runs">) {
 const points = ({ passed, runs }: Tally) => (100 * passed) / runs;
 export const ofRuns = ({ passed, runs }: Tally) => `${passed} of ${runs} ${runs === 1 ? "run" : "runs"} passed`;
 
-function oursItem(run: Run, tasks: Task[], arms: Arm[]) {
+function oursItem(run: Run, tasks: ShownTask[], arms: Arm[]) {
   const task = tasks.find(({ id }) => id === run.task)!;
   const arm = arms.find(({ id }) => id === run.arm)!;
-  return html`<li>${square(run)}<div>${task.title}: ${run.note}<p>${describe(arm)} · ${when(run)}</p></div></li>`;
+  return html`<li>${square(run)}<div>${task.title}${run.note && `: ${run.note}`}<p>${describe(arm)} · ${when(run)}</p></div></li>`;
 }
 
 export function unmade({ look }: Pick<NotMade, "look">) {

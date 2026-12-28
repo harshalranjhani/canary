@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { CHEAPEST, CURRENT, PREVIOUS } from "./arms.ts";
 import { startPerch } from "./perch.ts";
 import { spriteSchedule } from "./schedule.ts";
+import { spriteSharing } from "./sharing.ts";
 import { spriteCage } from "./sprite-cage.ts";
 import { spriteEnv } from "./sprite-env.ts";
 import { readTasks } from "./tasks.ts";
@@ -38,6 +39,7 @@ const perch = startPerch({
   nightlyBudget,
   timeZone: await scheduledZone(),
   schedule: spriteSchedule,
+  sharing: spriteSharing,
   checkpointPerch: async () => void (await spriteEnv("checkpoint", "create", "--comment", "After a night")),
   pagePort: Number(PAGE_PORT ?? 8080),
   ownerPort: Number(OWNER_PORT ?? 8081),

@@ -92,7 +92,7 @@ test("only proven Tasks can be run", async () => {
   const { browser, cage, perch } = await built([FIRST, BY_NAME, NOTHING_NEW]);
   await browser.askForTask(NAME, "Explain how to greet the world");
   await browser.proven();
-  expect(await browser.home()).not.toContain("Explain how to greet the world");
+  expect((await browser.section("evidence")).text).not.toContain("Explain how to greet the world");
 
   cage.log = [];
   const refused = await browser.askForRun();
@@ -279,11 +279,11 @@ test("the first commit can't be a Task, and one GitHub doesn't have is said to b
   expect(cage.log).toEqual([]);
 });
 
-test("a Visitor sees proven Tasks only, and can't make one", async () => {
+test("a Visitor reads why a public repository's commit was rejected, and can't make a Task", async () => {
   const { browser } = await built([FIRST, BY_NAME, NOTHING_NEW]);
   await browser.askForTask(NAME, "Explain how to greet the world");
   await browser.proven();
   const page = await browser.home();
-  expect(page).not.toContain("rejected");
+  expect(readable(page)).toContain("Explain how to greet the world: rejected");
   expect(page).not.toContain('action="/tasks"');
 });

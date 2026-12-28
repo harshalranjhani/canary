@@ -6,6 +6,7 @@ import { CURRENT, type Arm } from "../arms.ts";
 import type { Cage } from "../cage.ts";
 import { startPerch, type Perch } from "../perch.ts";
 import type { NightSchedule, Schedule } from "../schedule.ts";
+import type { PageSharing } from "../sharing.ts";
 import type { WrittenTask } from "../tasks.ts";
 import { FakeCage, passing, type Script } from "./fake-cage.ts";
 import { fakeGitHub, type Repository } from "./repository.ts";
@@ -113,6 +114,17 @@ class FakeSchedule implements NightSchedule {
   }
 }
 
+/** Whether the page is public, which only the Owner's Fly CLI can change. */
+class FakeSharing implements PageSharing {
+  isPublic = false;
+  unreadable = false;
+
+  async read() {
+    if (this.unreadable) throw new Error("bridge_error");
+    return { isPublic: this.isPublic, address: "https://http--canary-perch--default--ada.sprites.test", perch: "canary-perch", organisation: "ada" };
+  }
+}
+
 export type Setup = {
   /** What the fake Cage does, unless another Cage is given. */
   script?: Script;
@@ -158,6 +170,7 @@ export function perchWith({
   const cage = new FakeCage(script);
   const connectors: Connectors = { openrouter: connected, github, deepgram };
   const schedule = new FakeSchedule({ time: "02:30", timeZone });
+  const sharing = new FakeSharing();
   const perch = startPerch({
     cage: other ?? cage,
     bridge: fakeGateway(connectors, { answers: [...proposals], upstream, asked }, repository),
@@ -168,6 +181,7 @@ export function perchWith({
     nightlyBudget,
     timeZone,
     schedule,
+    sharing,
     checkpointPerch: async () => void checkpoints.push(new Date().toISOString()),
     pagePort: 0,
     ownerPort: 0,
@@ -175,7 +189,7 @@ export function perchWith({
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, schedule, asked, checkpoints, connectors, browser: new Browser(perch), setup: new SetupScreen(perch) };
+  return { cage, perch, schedule, sharing, asked, checkpoints, connectors, browser: new Browser(perch), setup: new SetupScreen(perch) };
 }
 
 const OURS = /<ol class="troubles">.*?<\/ol>/s;
@@ -289,6 +303,12 @@ class Browser {
 
   async runTime() {
     return (await this.form("/run-time")).time;
+  }
+
+  /** What the Owner reads about who can see the page, and the command that changes it. */
+  async sharing() {
+    const html = (await this.home("owner")).match(/<div id="sharing">.*?<\/section>/s)?.[0] ?? "";
+    return { text: readable(html).trim(), command: readable(html.match(/<code[^>]*>(.*?)<\/code>/s)?.[1] ?? "") };
   }
 
   /** Asks for a Night, as the schedule does. */
@@ -411,8 +431,8 @@ class Browser {
   }
 
   /** Opens a square; the text is what a reader sees, with tags gone and entities decoded. */
-  async open(href: string) {
-    const response = await fetch(new URL(href, this.perch.page));
+  async open(href: string, at: "page" | "owner" = "page") {
+    const response = await fetch(new URL(href, this.perch[at]));
     const html = await response.text();
     return { status: response.status, html, text: readable(html) };
   }

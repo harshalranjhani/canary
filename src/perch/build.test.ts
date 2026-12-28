@@ -207,14 +207,15 @@ test("a name that isn't a repository's is refused", async () => {
   for (const name of ["", "greeter", "owner/..", "owner/greeter/pulls"]) expect((await browser.askForBuild(name)).status).toBe(400);
 });
 
-test("a Visitor sees nothing of the Owner's repositories and can't build the Cage", async () => {
+test("a Visitor can't build the Cage, and reads of a public repository only what is known of it", async () => {
   const { browser, cage, perch } = perchWith({ repository: GREETER, proposals: [COMMANDS], script: builds({}) });
   await browser.askForBuild("owner/greeter");
   await browser.built();
-  expect(await browser.home()).not.toContain("owner/greeter");
+  expect(readable(await browser.home())).toContain("owner/greeter: ready Install bun install Test bun test");
   cage.log = [];
   const body = new URLSearchParams({ repository: "owner/greeter" });
   expect((await fetch(new URL("/repositories", perch.page), { method: "POST", body })).status).toBe(404);
-  expect((await fetch(new URL("/repositories/owner/greeter/canary.yml", perch.page))).status).toBe(404);
+  const yml = await fetch(new URL("/repositories/owner/greeter/canary.yml", perch.page));
+  expect(await yml.text()).toBe(await browser.canaryYml("owner/greeter"));
   expect(cage.log).toEqual([]);
 });
