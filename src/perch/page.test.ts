@@ -31,14 +31,20 @@ test("the canary is Singing while the Nights match the Baseline, and Quiet once 
   expect(text).toStartWith("Quiet since 20 Dec: the pass rate fell from 100% to 25%");
 });
 
-test("the first screen has nothing to press yet, but for the Owner's way to setup", async () => {
+test("the first screen has one button once there are Runs, for the Owner and for a Visitor the Owner allows it", async () => {
   const { browser } = perchWith({});
-  for (const at of ["page", "owner"] as const) {
+  const toPress = async (at: "page" | "owner") => {
     const { html } = await browser.firstScreen(at);
     expect(html).toContain("<svg");
-    const pressed = [...html.matchAll(/<(?:a|button|input|h2)\b.*?>/g)].map(([tag]) => tag);
-    expect(pressed).toEqual(at === "owner" ? [expect.stringContaining('href="/setup"')] : []);
-  }
+    return [...html.matchAll(/<(a|button|input|select|h2)\b.*?<\/\1>/gs)].map(([thing]) => readable(thing).trim());
+  };
+  expect(await toPress("owner")).toEqual(["Set up your Canary"]);
+  expect(await toPress("page")).toEqual([]);
+  await browser.runOn(december(28));
+  expect(await toPress("owner")).toEqual(["Make the model worse", "Set up your Canary"]);
+  expect(await toPress("page")).toEqual([]);
+  await browser.press("/drill-settings", { visitors: "yes" });
+  expect(await toPress("page")).toEqual(["Make the model worse"]);
 });
 
 test("the grid has a row for each Task and a column for each Night, with a square per Run", async () => {

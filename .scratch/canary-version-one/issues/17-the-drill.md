@@ -6,13 +6,19 @@
 
 **Status:** ready-for-agent
 
-- [ ] The button is the primary action on the first screen
-- [ ] Three quick Tasks run on the weaker model, each in a restored Cage, and their squares appear live; the first within about twenty seconds
-- [ ] The canary goes Quiet when the rate leaves the band
-- [ ] The weaker model and its pinned upstream are a setting the Owner can change, never a frontier model
-- [ ] Afterwards the Arm's real model is restored, whether the drill finished or failed
-- [ ] Drill Runs are stored apart and never enter a Baseline, a verdict or the Compared table
-- [ ] Only one drill runs at a time
-- [ ] The Owner can always run it; Visitors only if the Owner allows, and then a limited number a day
-- [ ] When the limit or the budget is reached, a recorded replay plays instead and says that it is a replay
-- [ ] Tested through the HTTP surface with a fake Cage, including the limit and the replay
+Built on 28 December 2026 with the fake Cage and fake connectors, and tried on two real Sprites (since destroyed) with a script standing in for the coding agent. No model was called. How it works is in spec.md under "The drill". Notes for later tickets:
+
+- 18: `/drill-runs/:id` shows a drill Run's request, transcript, diff and test output on the page service, as `/runs/:id` does. Outcomes-only has to cover both.
+- 20: no weaker model has been called yet. Try one real drill, and put the cheapest model that fails the drill's Tasks first in `WEAKER_MODELS` (`src/perch/arms.ts`).
+- Before making the page public: allow Visitors under "Your controls", and run one drill as the Owner so that there is a recording to replay.
+
+- [x] The button is the primary action on the first screen
+- [x] Three quick Tasks run on the weaker model, each in a restored Cage, and their squares appear live; the first within about twenty seconds
+- [x] The canary goes Quiet when the rate leaves the band
+- [x] The weaker model and its pinned upstream are a setting the Owner can change, never a frontier model
+- [x] Afterwards the Arm's real model is restored, whether the drill finished or failed
+- [x] Drill Runs are stored apart and never enter a Baseline, a verdict or the Compared table
+- [x] Only one drill runs at a time
+- [x] The Owner can always run it; Visitors only if the Owner allows, and then a limited number a day
+- [x] When the limit or the budget is reached, a recorded replay plays instead and says that it is a replay
+- [x] Tested through the HTTP surface with a fake Cage, including the limit and the replay

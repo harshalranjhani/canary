@@ -67,5 +67,9 @@ _Avoid_: Attempt, trial, job
 All the Runs of one pass, started by the schedule or by the Owner.
 _Avoid_: Batch, cycle
 
+**Drill**:
+Three quick Runs of an Arm whose model was swapped for a weaker one on purpose, to show the canary going Quiet. They are kept apart and nothing is judged by them.
+_Avoid_: Simulation, demo mode, test run
+
 **Baseline**:
 The Runs a Night is compared against.

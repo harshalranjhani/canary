@@ -554,6 +554,17 @@ It secretly swaps one arm to a much weaker model and runs three quick tasks live
 
 The Owner can always run it; it is their money. Visitors can run it only if the Owner allows. On our own Canary they can: one drill at a time, a handful a day, and a recorded replay when the limit is reached or the budget is spent.
 
+How it was built (ticket 17, 28 December 2026):
+
+- **The arm in the records is never changed.** The drill runs a copy of the first arm with another model in it, so there is nothing to put back that a crash could leave undone.
+- **A drill has its own address**, `/drills/<id>`, laid out like the first screen: the canary, one sentence, the band with the rate after each run, and the three squares. The page itself goes on showing the real verdict meanwhile. Pressing the button during a drill leads to the one under way.
+- **The tasks** are the quickest of those the real model usually passes, repeated when there are fewer than three. The agent gets twice the time the real model usually takes on that task, and at least 30 s. So a drill on slow tasks is slow too: keep two or three small tasks among those watched. The button appears once there are runs to hold a drill against.
+- **Quiet here means the rate is under the band**, more than 10 points below the baseline, or below the arm's pass rate so far while no baseline is in. Three runs are too few for the statistical test, and the drill says that it isn't a verdict.
+- **The weaker model** is chosen by the Owner from a short list of small models in [src/perch/arms.ts](src/perch/arms.ts), each with its pinned upstream, so it can't be a frontier model. The first is `meta-llama/llama-3.1-8b-instruct` through Groq. Models, upstreams and prices ($0.02 to $0.05 per million tokens in) were read from OpenRouter's public list on 28 December. **None has been called yet**: whether Claude Code works with each, whether the upstream answers with the name expected (if not, every square is "ours"), and whether it fails the tasks have to be seen with a real drill.
+- **Visitors** may press the button only once the Owner allows it (off at first), five times a day. They also need room in the day's budget: what the day's runs and drills cost, and $0.03 for the next drill, must fit in the nightly budget. A night doesn't make room for drills made earlier that day, so in the worst case a day costs the budget twice over. The Owner's own drills are never limited.
+- **The replay** is the last drill that made the canary go quiet, or the last finished one if none did, at the speed it went. It says that it is a replay, of which day, and why. Visitors also get it while the cage is busy or OpenRouter can't be reached. Until a drill has finished there is none, and the page says so; so run one before making the page public.
+- Tried on two real Sprites (since destroyed), with a script that works for 6 s standing in for the coding agent, so no model was called: the first square was "still going" at once and filled in after 12.9 s, when the canary went quiet; all three took 38 s.
+
 ### Why this needs Sprites
 
 | Canary needs | Sprites give |
@@ -583,7 +594,8 @@ One SQLite file on the perch, checkpointed after each night.
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
 | `setups` | What the Owner started at the end of setup: repository, chosen commits, limit, how far it came, its first comparison |
-| `settings` | Budget, whether Visitors may run the drill. The run time is kept by the schedule |
+| `drills`, `drillRuns`, `drillArtifacts` | Each drill: who asked, the two models, the baseline, the plan, how it ended; and its runs, kept apart from the real ones |
+| `settings` | Budget, the drill's weaker model, whether Visitors may run the drill. The run time is kept by the schedule |
 
 ## The repository
 

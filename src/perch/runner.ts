@@ -112,7 +112,8 @@ function limitReached({ outOfTurns }: AgentStream, { settings }: Arm, { exit, se
   // `timeout` answers 137 when it had to kill the agent, and so does an agent killed for its memory, but sooner.
   const status = exit?.trim();
   const outOfTime = status === "124" || (status === "137" && Number(seconds) >= settings.seconds);
-  return outOfTime ? `${settings.seconds / 60} minutes` : null;
+  if (!outOfTime) return null;
+  return settings.seconds < 120 ? `${settings.seconds} seconds` : `${settings.seconds / 60} minutes`;
 }
 
 function howItEnded({ exit, errors }: JobResult["outputs"]) {

@@ -42,7 +42,7 @@ export class FakeCage implements Cage {
   }
 
   async startJob(job: Job) {
-    this.log.push(job.name.replace(/^run-\d+-/, ""));
+    this.log.push(job.name.replace(/^(drill-)?run-\d+-/, ""));
     this.jobs.push(job);
     for (const path of Object.keys(job.files)) this.disk.add(path);
     this.seen.push([...this.disk]);

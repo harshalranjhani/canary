@@ -1,16 +1,18 @@
 import { join } from "node:path";
+import { drillPage, WHY_REPLAYED, type WhyReplayed } from "../page/drill.ts";
 import { candidatesPage, notice, page, runPage } from "../page/page.ts";
 import { setupPage, setupProgressPage, type SeenConnector } from "../page/setup.ts";
-import type { Arm } from "./arms.ts";
+import { WEAKER_MODELS, type Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
 import { BuildError, buildCage } from "./build.ts";
 import { findCandidates, type Search } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
+import { asItWas, drillBaseline, judgeDrill, planDrill, visitorsLimit, weaken } from "./drill.ts";
 import { eachOf } from "./each-of.ts";
 import { GitHub, GitHubError, isRepositoryName, ownRepositories } from "./github.ts";
 import { likelyCost, planNight, stillFits } from "./planner.ts";
 import type { NightSchedule, ScheduleSeen } from "./schedule.ts";
-import { Records, type Night, type Run, type Setup, type ToSetUp } from "./records.ts";
+import { Records, type Drill, type Night, type Run, type Setup, type ToSetUp } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
@@ -18,7 +20,7 @@ import { attempt, type JobPlan } from "./runner.ts";
 import { sing, SONG_SECONDS, wordsOf } from "./song.ts";
 import { commitTaskId, packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
-import { verdict } from "./verdict.ts";
+import { isCounted, verdict } from "./verdict.ts";
 
 export type PerchOptions = {
   cage: Cage;
@@ -94,14 +96,14 @@ export function startPerch(options: PerchOptions): Perch {
     return connector;
   }
 
-  /** The connectors the Arms and Canary's own agent are reached through. */
-  const doorNames = () => [...new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door])];
+  /** The connectors some Arms and Canary's own agent are reached through. */
+  const doorNames = (arms = records.arms()) => [...new Set([...arms.map(({ door }) => door), OWN_AGENT.door])];
 
   /** Where those are, and the first that isn't there. */
-  async function findDoors() {
+  async function findDoors(arms?: Arm[]) {
     const doors: Doors = new Map();
     let missing: { name: string; missing: string; link: string } | null = null;
-    for (const name of doorNames()) {
+    for (const name of doorNames(arms)) {
       const connector = await findConnector(options.bridge, name);
       if ("baseUrl" in connector) doors.set(name, connector.baseUrl);
       else missing ??= { name, ...connector };
@@ -109,13 +111,19 @@ export function startPerch(options: PerchOptions): Perch {
     return { doors, missing };
   }
 
-  /** Has one Run made, and files it. */
-  async function makeRun(task: Task, arm: Arm, doors: Doors, when: Pick<Run, "date" | "night">) {
+  /** Everything one Run needs, short of the name of its jobs. */
+  function setUp(task: Task, arm: Arm, doors: Doors) {
     const [checkpoint, kit] =
       "commit" in task ? [task.checkpoint, packedKit(task.testCommand, records.pack(task.id))] : [options.checkpoint, writtenKit(task)];
-    const id = records.begin({ task: task.id, arm: arm.id, ...when });
     const [baseUrl, modelUrl] = [doors.get(arm.door)!, doors.get(OWN_AGENT.door)!];
-    const finished = await attempt({ ...jobs, task, kit, arm, baseUrl, modelUrl, checkpoint, name: `run-${id}` });
+    return { ...jobs, task, kit, arm, baseUrl, modelUrl, checkpoint };
+  }
+
+  /** Has one Run made, and files it. */
+  async function makeRun(task: Task, arm: Arm, doors: Doors, when: Pick<Run, "date" | "night">) {
+    const run = setUp(task, arm, doors);
+    const id = records.begin({ task: task.id, arm: arm.id, ...when });
+    const finished = await attempt({ ...run, name: `run-${id}` });
     // A stopped Perch has closed its records; the Run is filed when it starts again.
     if (!jobs.signal.aborted) records.finish(id, finished);
   }
@@ -185,12 +193,75 @@ export function startPerch(options: PerchOptions): Perch {
     return null;
   }
 
-  /** There is one Cage, so setup, Nights, Runs, builds and proofs go one at a time. */
+  /** Makes the model worse, or plays a recording of it when a Visitor asks and it can't be done live. */
+  async function startDrill(askedBy: Drill["askedBy"]) {
+    if (askedBy === "Visitor" && !records.visitorsMayDrill()) return html(notice("Only the Owner can make this model worse."), 403);
+    const real = records.arms()[0]!;
+    const weaker = weaken(real, records.weakerModel());
+    const { doors, missing } = await findDoors([weaker]);
+
+    // From here to beginDrill nothing waits, so two presses at once can't both start one.
+    const underWay = records.drills().find(({ state }) => state === "running");
+    if (underWay) return Response.redirect(`/drills/${underWay.id}`, 303);
+    const [tasks, runs, date] = [records.tasks(), records.runs(), today()];
+    const plan = planDrill(tasks, real, runs);
+    if (plan.length === 0) return html(notice("The model has to pass a task before a weaker one can do worse. Its first runs will show that."), 409);
+    const busy = whatIsUnderWay();
+    if (askedBy === "Visitor") {
+      const of = <T extends { date: string }>(things: T[]) => things.filter((thing) => thing.date === date);
+      const drills = of(records.drills());
+      const drillRuns = records.drillRuns().filter((run) => drills.some(({ id }) => id === run.drill));
+      const limit = visitorsLimit({ runs: of(runs), drills, drillRuns }, weaker, records.arms(), nightlyBudget());
+      const why = limit ?? (missing ? "connection" : busy ? "busy" : null);
+      if (why) return replayDrill(why);
+    }
+    if (missing) return html(connectNotice(missing.name, missing), 409);
+    if (busy) return html(notice(busy), 409);
+
+    const baseline = drillBaseline(real, findings().verdict, runs);
+    const id = records.beginDrill({ date, askedBy, real, weaker, baseline, plan });
+    void carryOutDrill({ id, weaker, plan }, tasks, doors);
+    return Response.redirect(`/drills/${id}`, 303);
+  }
+
+  /** Plays the last drill that made the canary go Quiet, or the last of any if none did. */
+  function replayDrill(why: WhyReplayed) {
+    const runs = records.drillRuns();
+    const finished = records.drills().filter(({ state }) => state === "finished");
+    const wentQuiet = (drill: Drill) => judgeDrill(drill, runs.filter((run) => run.drill === drill.id)).state === "Quiet";
+    const recording = finished.findLast(wentQuiet) ?? finished.at(-1);
+    if (!recording) return html(notice(`${WHY_REPLAYED[why]} There is no recording to play yet.`), 409);
+    return Response.redirect(`/drills/${recording.id}?replay=${Date.now()}&why=${why}`, 303);
+  }
+
+  async function carryOutDrill({ id, weaker, plan }: Pick<Drill, "id" | "weaker" | "plan">, tasks: Task[], doors: Doors) {
+    // Until a Run says something about the model, there is no drill to show anybody.
+    let end: Pick<Drill, "state" | "note"> = { state: "failed", note: null };
+    try {
+      for (const { task, seconds } of plan) {
+        const arm = { ...weaker, settings: { ...weaker.settings, seconds } };
+        const run = setUp(tasks.find((t) => t.id === task)!, arm, doors);
+        const runId = records.beginDrillRun(id, task);
+        const finished = await attempt({ ...run, name: `drill-run-${runId}` });
+        if (jobs.signal.aborted) return;
+        records.finishDrillRun(runId, finished);
+        if (isCounted(finished)) end = { state: "finished", note: null };
+      }
+    } catch (error) {
+      end = { state: "failed", note: error instanceof Error ? error.message : String(error) };
+    }
+    if (jobs.signal.aborted) return;
+    records.endDrill(id, end);
+    await cage.stayAwake(CLOSING_SECONDS).catch((error) => console.error("Closing the drill:", error));
+  }
+
+  /** There is one Cage, so setup, Nights, Runs, drills, builds and proofs go one at a time. */
   function whatIsUnderWay() {
     const oneAtATime = "There is one computer to run on, so they go one at a time.";
     if (records.setup()?.state === "preparing") return `This Canary is being set up. ${oneAtATime}`;
     if (records.nights().some(({ state }) => state === "running")) return `A night's runs are under way. ${oneAtATime}`;
     if (records.runs().some((run) => run.outcome === null)) return `A run is already under way. ${oneAtATime}`;
+    if (records.drills().some(({ state }) => state === "running")) return `A drill is under way. ${oneAtATime}`;
     const building = records.repositories().find(({ state }) => state === "building");
     if (building) return `The Cage is being built for ${building.name}. ${oneAtATime}`;
     const proving = records.proofs().find(({ state }) => state === "proving");
@@ -492,6 +563,16 @@ export function startPerch(options: PerchOptions): Perch {
     return Response.redirect("/", 303);
   }
 
+  /** Changes which model the drill swaps in, and whether Visitors may ask for one. */
+  async function changeDrillSettings(request: Request) {
+    const form = await request.formData();
+    const [model, visitors] = [String(form.get("model")), form.get("visitors")];
+    if (!WEAKER_MODELS.some((one) => one.model === model)) return html(notice("Choose one of the small models listed on the page."), 400);
+    if (visitors !== "yes" && visitors !== "no") return html(notice("Say whether Visitors may run the drill."), 400);
+    records.saveDrillSettings(model, visitors === "yes");
+    return Response.redirect("/", 303);
+  }
+
   /** Everything seen so far, and what it comes to. */
   function findings() {
     const tasks = records.tasks();
@@ -501,7 +582,7 @@ export function startPerch(options: PerchOptions): Perch {
     // Each Arm attempts each Task of the plan once.
     const tasksTonight = planNight({ tasks, arms, runs, budget }).length / arms.length;
     const found = verdict({
-      // No drill is recorded yet, so none of these is one.
+      // A drill's Runs are kept apart, so none of these is one.
       runs: runs.map((run) => ({ ...run, night: run.date, drill: false })),
       backfill: [],
       arms,
@@ -516,8 +597,33 @@ export function startPerch(options: PerchOptions): Perch {
     const found = findings();
     const nights = records.nights();
     const song = songNow(nights, found);
-    const owner = forOwner ? { ...forOwner, setup: setupNow(), repositories: records.repositories(), proofs: records.proofs() } : null;
-    return html(page({ ...found, nights, song, owner }));
+    const visitors = records.visitorsMayDrill();
+    const drill = { model: weaken(found.arms[0]!, records.weakerModel()).model, visitors };
+    const mayDrill = (forOwner !== null || visitors) && found.runs.length > 0;
+    const owner = forOwner ? { ...forOwner, drill, setup: setupNow(), repositories: records.repositories(), proofs: records.proofs() } : null;
+    return html(page({ ...found, nights, song, mayDrill, owner }));
+  }
+
+  function showDrill(request: Bun.BunRequest<"/drills/:id">) {
+    const found = records.drills().find(({ id }) => id === Number(request.params.id));
+    if (!found) return html(notice("There is no such drill."), 404);
+    const itsRuns = records.drillRuns().filter((run) => run.drill === found.id);
+    const tasks = records.tasks();
+    const { searchParams } = new URL(request.url);
+    // The address says when the replay began, so everybody who watches one has their own.
+    const began = Number(searchParams.get("replay"));
+    if (!began) return html(drillPage({ drill: found, runs: itsRuns, tasks, replayed: null }));
+    const why = searchParams.get("why") ?? "";
+    const replayed = { why: Object.hasOwn(WHY_REPLAYED, why) ? (why as WhyReplayed) : null };
+    return html(drillPage({ ...asItWas(found, itsRuns, Date.now() - began), tasks, replayed }));
+  }
+
+  function showDrillRun(id: string) {
+    const run = records.drillRuns().find((one) => one.id === Number(id));
+    if (!run) return html(notice("There is no such run."), 404);
+    const task = records.tasks().find((t) => t.id === run.task)!;
+    const { weaker } = records.drills().find((one) => one.id === run.drill)!;
+    return html(runPage({ run, task, arm: weaker, artifacts: records.drillArtifacts(run.id), drill: run.drill }));
   }
 
   function showRun(id: string) {
@@ -525,7 +631,7 @@ export function startPerch(options: PerchOptions): Perch {
     if (!run) return html(notice("There is no such run."), 404);
     const task = records.tasks().find((t) => t.id === run.task)!;
     const arm = records.arms().find((a) => a.id === run.arm)!;
-    return html(runPage({ run, task, arm, artifacts: records.artifacts(run.id) }));
+    return html(runPage({ run, task, arm, artifacts: records.artifacts(run.id), drill: null }));
   }
 
   function playSong({ params, headers }: Bun.BunRequest<"/songs/:night">) {
@@ -547,6 +653,8 @@ export function startPerch(options: PerchOptions): Perch {
   const shared = {
     "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(request.params.id) },
     "/songs/:night": { GET: playSong },
+    "/drills/:id": { GET: showDrill },
+    "/drill-runs/:id": { GET: (request: Bun.BunRequest<"/drill-runs/:id">) => showDrillRun(request.params.id) },
     "/style.css": { GET: () => asset("style.css") },
     "/page.js": { GET: () => asset("page.js") },
   };
@@ -554,7 +662,7 @@ export function startPerch(options: PerchOptions): Perch {
 
   const pageService = Bun.serve({
     port: options.pagePort,
-    routes: { ...shared, "/": { GET: () => showPage(null) } },
+    routes: { ...shared, "/": { GET: () => showPage(null) }, "/drill": { POST: () => startDrill("Visitor") } },
     fetch: missing,
   });
   const ownerService = Bun.serve({
@@ -565,6 +673,8 @@ export function startPerch(options: PerchOptions): Perch {
       "/setup": { GET: showSetup, POST: ownersOwn(startSetup) },
       "/runs": { POST: ownersOwn(() => startNight("Owner")) },
       "/nights": { POST: ownersOwn(() => startNight("schedule")) },
+      "/drill": { POST: ownersOwn(() => startDrill("Owner")) },
+      "/drill-settings": { POST: ownersOwn(changeDrillSettings) },
       "/budget": { POST: ownersOwn(changeBudget) },
       "/run-time": { POST: ownersOwn(changeRunTime) },
       "/tasks": { POST: ownersOwn(makeTask) },

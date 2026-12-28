@@ -6,16 +6,13 @@ import type { Finished } from "./runner.ts";
 import type { Pack } from "./kit.ts";
 import type { Finding } from "./prover.ts";
 import type { CommitTask, Task } from "./tasks.ts";
+import type { Tally } from "./verdict.ts";
 
-export type Run = {
+/** What is known of any Run, whether or not it was part of a drill. */
+export type AnyRun = {
   id: number;
   task: string;
-  arm: string;
   startedAt: string;
-  /** The day it began where the Owner is, or, in a Night, the day the Night did. */
-  date: string;
-  /** The Night that planned it. Null for one made outside a Night. */
-  night: number | null;
   /** Null while the Run is still going. */
   outcome: Finished["outcome"] | null;
   cause: Finished["cause"];
@@ -28,6 +25,37 @@ export type Run = {
   cost: number | null;
   model: string | null;
   upstream: string | null;
+};
+
+export type Run = AnyRun & {
+  arm: string;
+  /** The day it began where the Owner is, or, in a Night, the day the Night did. */
+  date: string;
+  /** The Night that planned it. Null for one made outside a Night. */
+  night: number | null;
+};
+
+/** A Run made by the weaker model. These are kept apart, so that nothing is ever judged by them. */
+export type DrillRun = AnyRun & { drill: number; endedAt: string | null };
+
+/** One press of "Make the model worse". */
+export type Drill = {
+  id: number;
+  startedAt: string;
+  endedAt: string | null;
+  /** The day it began where the Owner is, as in "2026-12-30". */
+  date: string;
+  askedBy: "Owner" | "Visitor";
+  /** The Arm whose model was swapped, and what it was made into. The Arm in the records never changes. */
+  real: Arm;
+  weaker: Arm;
+  /** What the drill's pass rate is held against: the Arm's Baseline, or its Runs so far while that isn't in. */
+  baseline: Tally & { isIn: boolean };
+  /** The Task of each Run, and how many seconds the agent gets for it. */
+  plan: { task: string; seconds: number }[];
+  state: "running" | "finished" | "failed";
+  /** What went wrong, if something did. */
+  note: string | null;
 };
 
 export type Night = {
@@ -85,6 +113,10 @@ export type Setup = {
 
 /** What the Owner chose in setup. */
 export type ToSetUp = Pick<Setup, "repository" | "candidates" | "budget">;
+/** How a Run ended: the same for one of a drill's. */
+const ENDING = `outcome text, cause text, note text,
+    turns integer, tokensIn integer, tokensCached integer, tokensOut integer,
+    seconds real, cost real, model text, upstream text`;
 
 const SCHEMA = `
   create table if not exists repos (
@@ -115,9 +147,7 @@ const SCHEMA = `
     arm text not null references arms (id),
     startedAt text not null, date text not null,
     night integer references nights (id),
-    outcome text, cause text, note text,
-    turns integer, tokensIn integer, tokensCached integer, tokensOut integer,
-    seconds real, cost real, model text, upstream text
+    ${ENDING}
   );
   create table if not exists artifacts (
     run integer primary key references runs (id),
@@ -128,8 +158,27 @@ const SCHEMA = `
     startedAt text not null, repository text not null, candidates text not null, budget real not null,
     state text not null, note text, night integer references nights (id)
   );
+  create table if not exists drills (
+    id integer primary key autoincrement,
+    startedAt text not null, endedAt text, date text not null, askedBy text not null,
+    definition text not null, -- the models, the baseline and the plan
+    state text not null, note text
+  );
+  create table if not exists drillRuns (
+    id integer primary key autoincrement,
+    drill integer not null references drills (id),
+    task text not null references tasks (id),
+    startedAt text not null, endedAt text,
+    ${ENDING}
+  );
+  create table if not exists drillArtifacts (
+    run integer primary key references drillRuns (id),
+    transcript text not null, diff text not null, testOutput text not null
+  );
   create table if not exists settings (name text primary key, value not null); -- what the Owner changed
 `;
+
+type DrillDefinition = Pick<Drill, "real" | "weaker" | "baseline" | "plan">;
 
 /** Everything Canary remembers, in one SQLite file on the Perch. */
 export class Records {
@@ -255,30 +304,97 @@ export class Records {
     return Number(lastInsertRowid);
   }
 
-  finish(id: number, { outcome, cause, note, numbers, seconds, transcript, diff, testOutput }: Finished) {
+  finish(id: number, finished: Finished) {
+    this.fileRun("runs", "artifacts", id, finished);
+  }
+
+  drills(): Drill[] {
+    const rows = this.db.query("select * from drills order by id").all() as (Omit<Drill, keyof DrillDefinition> & { definition: string })[];
+    return rows.map(({ definition, ...drill }) => ({ ...drill, ...(JSON.parse(definition) as DrillDefinition) }));
+  }
+
+  beginDrill({ date, askedBy, ...definition }: DrillDefinition & Pick<Drill, "date" | "askedBy">) {
+    const { lastInsertRowid } = this.db
+      .query("insert into drills (startedAt, date, askedBy, definition, state) values (?, ?, ?, ?, 'running')")
+      .run(new Date().toISOString(), date, askedBy, JSON.stringify(definition));
+    return Number(lastInsertRowid);
+  }
+
+  endDrill(id: number, { state, note }: Pick<Drill, "state" | "note">) {
+    this.db.query("update drills set state = ?, note = ?, endedAt = ? where id = ?").run(state, note, new Date().toISOString(), id);
+  }
+
+  drillRuns() {
+    return this.db.query("select * from drillRuns order by id").all() as DrillRun[];
+  }
+
+  drillArtifacts(run: number) {
+    return this.db.query("select transcript, diff, testOutput from drillArtifacts where run = ?").get(run) as Artifacts | null;
+  }
+
+  beginDrillRun(drill: number, task: string) {
+    const { lastInsertRowid } = this.db
+      .query("insert into drillRuns (drill, task, startedAt) values (?, ?, ?)")
+      .run(drill, task, new Date().toISOString());
+    return Number(lastInsertRowid);
+  }
+
+  finishDrillRun(id: number, finished: Finished) {
+    this.db.transaction(() => {
+      this.fileRun("drillRuns", "drillArtifacts", id, finished);
+      this.db.query("update drillRuns set endedAt = ? where id = ?").run(new Date().toISOString(), id);
+    })();
+  }
+
+  private fileRun(runs: "runs" | "drillRuns", artifacts: "artifacts" | "drillArtifacts", id: number, finished: Finished) {
+    const { outcome, cause, note, numbers, seconds, transcript, diff, testOutput } = finished;
     const { models, upstreams, ...counts } = numbers;
     this.db.transaction(() => {
       this.db
         .query(
-          `update runs set outcome = $outcome, cause = $cause, note = $note, turns = $turns, tokensIn = $tokensIn, tokensCached = $tokensCached,
+          `update ${runs} set outcome = $outcome, cause = $cause, note = $note, turns = $turns, tokensIn = $tokensIn, tokensCached = $tokensCached,
              tokensOut = $tokensOut, seconds = $seconds, cost = $cost, model = $model, upstream = $upstream
            where id = $id`,
         )
         .run({ id, outcome, cause, note, seconds, ...counts, model: models.join(", "), upstream: upstreams.join(", ") });
       this.db
-        .query("insert into artifacts (run, transcript, diff, testOutput) values (?, ?, ?, ?)")
+        .query(`insert into ${artifacts} (run, transcript, diff, testOutput) values (?, ?, ?, ?)`)
         .run(id, transcript, diff, testOutput);
     })();
   }
 
   /** The most a Night may spend, in dollars, or null while the Owner hasn't changed it. */
   budget() {
-    const row = this.db.query("select value from settings where name = 'budget'").get() as { value: number } | null;
-    return row && row.value;
+    return this.setting<number>("budget");
   }
 
   saveBudget(budget: number) {
-    this.db.query("insert or replace into settings values ('budget', ?)").run(budget);
+    this.saveSetting("budget", budget);
+  }
+
+  /** The model the drill swaps in, or null while the Owner hasn't chosen one. */
+  weakerModel() {
+    return this.setting<string>("weakerModel");
+  }
+
+  visitorsMayDrill() {
+    return this.setting<number>("visitorsMayDrill") === 1;
+  }
+
+  saveDrillSettings(weakerModel: string, visitorsMayDrill: boolean) {
+    this.db.transaction(() => {
+      this.saveSetting("weakerModel", weakerModel);
+      this.saveSetting("visitorsMayDrill", Number(visitorsMayDrill));
+    })();
+  }
+
+  private setting<T>(name: string) {
+    const row = this.db.query("select value from settings where name = ?").get(name) as { value: T } | null;
+    return row && row.value;
+  }
+
+  private saveSetting(name: string, value: string | number) {
+    this.db.query("insert or replace into settings values (?, ?)").run(name, value);
   }
 
   /** The latest setup, or null when the Owner has never started one. */
@@ -337,15 +453,18 @@ export class Records {
     this.db.query("update repos set state = 'failed', note = ?, output = ? where name = ?").run(note, output, name);
   }
 
-  /** Files a Night, a Run, a build, a proof or a setup that was still going when the Perch last stopped: nothing is watching it any more. */
+  /** Files whatever was still going when the Perch last stopped, a drill included: nothing is watching it any more. */
   closeInterrupted() {
     this.stopSetup("The Perch restarted during setup.");
     this.db.query("update nights set state = 'incomplete', note = ? where state = 'running'").run("The Perch restarted during this night.");
     this.db.query("update repos set state = 'failed', note = ? where state = 'building'").run("The Perch restarted during this build.");
     this.db.query("update proofs set state = 'failed', note = ? where state = 'proving'").run("The Perch restarted during this proof.");
-    this.db
-      .query("update runs set outcome = 'failed', cause = 'ours', note = ? where outcome is null")
-      .run("The Perch restarted during this run.");
+    for (const runs of ["runs", "drillRuns"])
+      this.db
+        .query(`update ${runs} set outcome = 'failed', cause = 'ours', note = ? where outcome is null`)
+        .run("The Perch restarted during this run.");
+    for (const { id, state } of this.drills())
+      if (state === "running") this.endDrill(id, { state: "failed", note: "The Perch restarted during this drill." });
   }
 
   close() {

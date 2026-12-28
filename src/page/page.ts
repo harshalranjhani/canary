@@ -1,8 +1,9 @@
 import { parseLines } from "../perch/agent-stream.ts";
-import { describe, type Arm } from "../perch/arms.ts";
+import { describe, describeModel, WEAKER_MODELS, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
-import type { Artifacts, Night, Proof, Repository, Run, Setup } from "../perch/records.ts";
+import { VISITORS_DRILLS_A_DAY } from "../perch/drill.ts";
+import type { AnyRun, Artifacts, Night, Proof, Repository, Setup } from "../perch/records.ts";
 import type { ScheduleSeen } from "../perch/schedule.ts";
 import type { Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
@@ -42,41 +43,49 @@ type Shown = Findings & {
   tasksTonight: number;
   /** The Night whose Song a press on the canary plays, if there is one. */
   song: Night["id"] | null;
+  /** Whether whoever is looking may make the model worse, and there are Runs to hold that against. */
+  mayDrill: boolean;
   /** Null on the page a Visitor sees. */
   owner: OwnersOwn | null;
 };
 
-type OwnersOwn = { schedule: ScheduleSeen; setup: Setup | null; repositories: Repository[]; proofs: Proof[] };
+/** The model the drill swaps in, and whether Visitors may press the button. */
+export type DrillSettings = { model: string; visitors: boolean };
+
+type OwnersOwn = { schedule: ScheduleSeen; setup: Setup | null; drill: DrillSettings; repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
-export function page({ owner, song, ...shown }: Shown) {
+export function page({ owner, song, mayDrill, ...shown }: Shown) {
   const { verdict } = shown;
   return shell(
     "Canary",
     html`<header id="first">
 ${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
-<div class="action">${owner && wayToSetup(owner)}</div>
+<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner && wayToSetup(owner, !mayDrill)}</div>
 </header>
 <main>
-${owner && yourControls(owner.schedule, shown.nightlyBudget)}
+${owner && yourControls(owner, shown.nightlyBudget)}
 ${evidence(shown)}
 ${compared(shown)}
 ${owner && repositoriesAndTasks(owner)}
 ${howItWorks(shown)}
 </main>
-<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
+${drawer}`,
   );
 }
 
+/** Where a Run opens, beside the page it was opened from. */
+export const drawer = html`<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`;
+
 /** Shown until setup has led to a comparison, or the Owner has proven a Task without it. */
-function wayToSetup({ setup, proofs }: OwnersOwn) {
+function wayToSetup({ setup, proofs }: OwnersOwn, primary: boolean) {
   const words: Record<Setup["state"], string | null> = { preparing: "See how setup is going", stopped: "Setup stopped: see why", started: null };
   const text = setup ? words[setup.state] : proofs.some(({ state }) => state === "proven") ? null : "Set up your Canary";
-  return text && html`<a class="button primary" href="/setup">${text}</a>`;
+  return text && html`<a class="button${primary && " primary"}" href="/setup">${text}</a>`;
 }
 
-function yourControls(schedule: ScheduleSeen, budget: number) {
+function yourControls({ schedule, drill }: OwnersOwn, budget: number) {
   return html`<section id="controls">
 <h2>Your controls</h2>
 <form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes, unless these runs last more than two hours past its time."}</p>
@@ -84,7 +93,16 @@ function yourControls(schedule: ScheduleSeen, budget: number) {
 <form method="post" action="/budget"><p>The most a night may spend. A change counts from the next night.</p>
 <div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${budget.toFixed(2)}" required></label> <button>Save</button></div></form>
 ${runTime(schedule)}
+${drillSettings(drill)}
 </section>`;
+}
+
+function drillSettings({ model, visitors }: DrillSettings) {
+  const option = (value: string, text: string, chosen: boolean) =>
+    chosen ? html`<option value="${value}" selected>${text}</option>` : html`<option value="${value}">${text}</option>`;
+  return html`<form method="post" action="/drill-settings"><p>What “Make the model worse” swaps in, for three quick runs that count towards nothing. Visitors get a recording once their live ones for the day, or the day's budget, are used up.</p>
+<div class="ask"><label>Weaker model <select name="model">${WEAKER_MODELS.map((one) => option(one.model, describeModel(one), one.model === model))}</select></label>
+<label>Visitors may press it <select name="visitors">${option("no", "No", !visitors)}${option("yes", `Yes, ${VISITORS_DRILLS_A_DAY} times a day`, visitors)}</select></label> <button>Save</button></div></form>`;
 }
 
 function runTime(schedule: ScheduleSeen) {
@@ -207,15 +225,17 @@ const WHY: Record<Cause, string> = {
   ours: "This run is Canary's own trouble, not the agent's, so it isn't counted.",
 };
 
-type Opened = { run: Run; task: Task; arm: Arm; artifacts: Artifacts | null };
+type Opened = { run: AnyRun; task: Task; arm: Arm; artifacts: Artifacts | null; drill: number | null };
 
-export function runPage({ run, task, arm, artifacts }: Opened) {
+/** One Run in full. `drill` is the drill it was part of, if it was. */
+export function runPage({ run, task, arm, artifacts, drill }: Opened) {
   return shell(
     `${task.title}: ${ending(run)}`,
-    html`<main><p class="back"><a href="/">Back to the page</a></p>
+    html`<main><p class="back">${drill ? html`<a href="/drills/${drill}">Back to the drill</a>` : html`<a href="/">Back to the page</a>`}</p>
 <article>
 <h2><span class="run ${look(run)}"></span> ${task.title}: ${ending(run)}</h2>
 <p>${describe(arm)}<br>${when(run)}</p>
+${drill && html`<p>Part of a drill, so it counts towards nothing.</p>`}
 ${run.cause && html`<p>${WHY[run.cause]} ${run.note}</p>`}
 ${artifacts && numbers(run)}
 <h3>Request</h3>
@@ -232,7 +252,7 @@ ${artifacts.diff ? html`<pre>${artifacts.diff}</pre>` : html`<p>The agent change
   );
 }
 
-function numbers(run: Run) {
+function numbers(run: AnyRun) {
   const count = (n: number | null) => (n === null ? "not reported" : n.toLocaleString("en-US"));
   return html`<dl>
 <div><dt>Turns</dt> <dd>${count(run.turns)}</dd></div>

@@ -112,7 +112,8 @@ function split(arm: Arm, { runs, backfill, arms }: Evidence) {
 
 const ended = (run: BackfillRun) => run.outcome !== null && !run.drill;
 /** A Run that failed through Canary's own trouble says nothing about its Arm. */
-const counts = (run: BackfillRun) => ended(run) && run.cause !== "ours";
+export const isCounted = (run: Pick<Run, "outcome" | "cause">) => run.outcome !== null && run.cause !== "ours";
+const counts = (run: BackfillRun) => ended(run) && isCounted(run);
 
 const nightsOf = (runs: JudgedRun[]) => [...new Set(runs.map((run) => run.night))].sort();
 

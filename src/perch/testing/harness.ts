@@ -238,7 +238,49 @@ class Browser {
   private async form(action: string): Promise<Record<string, string>> {
     const form = (await this.home("owner")).match(new RegExp(`<form method="post" action="${action}".*?</form>`, "s"))?.[0];
     if (!form) throw new Error(`the Owner has no form for ${action}`);
-    return Object.fromEntries([...form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, name, value]) => [name!, value!]));
+    const typed = [...form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, name, value]) => [name!, value!]);
+    const chosen = [...form.matchAll(/<select name="([^"]+)".*?<option value="([^"]*)" selected>/gs)].map(([, name, value]) => [name!, value!]);
+    return Object.fromEntries([...typed, ...chosen]);
+  }
+
+  /** What the Owner's settings for the drill are now. */
+  async drillSettings() {
+    return this.form("/drill-settings");
+  }
+
+  /** Presses "Make the model worse", and gives where that leads. */
+  async pressDrill(at: "page" | "owner") {
+    if (!(await this.home(at)).includes('action="/drill"')) throw new Error("there is no button for the drill");
+    return this.askForDrill(at);
+  }
+
+  /** Asks for a drill whether or not there is a button for it. */
+  async askForDrill(at: "page" | "owner") {
+    const headers = { "sec-fetch-site": "same-origin" };
+    const response = await fetch(new URL("/drill", this.perch[at]), { method: "POST", headers });
+    return { status: response.status, address: response.url, text: readable(await response.text()) };
+  }
+
+  /** What somebody watching a drill, or a replay of one, sees at this moment. */
+  async watch(address: string) {
+    const html = (await (await fetch(address)).text()).match(/<header.*?<\/header>/s)?.[0] ?? "";
+    return {
+      canary: html.match(/aria-label="The canary is (\w+)"/)?.[1],
+      squares: [...html.matchAll(/<(?:a|span) class="run (\w+)"/g)].map(([, state]) => state!),
+      hrefs: [...html.matchAll(/<a class="run \w+" href="([^"]+)"/g)].map(([, href]) => href!),
+      live: /<header[^>]* class="drill live"/.test(html),
+      text: readable(html).trim(),
+    };
+  }
+
+  /** Waits until a drill has ended, and gives what is then to be seen of it. */
+  async drillOver(address: string) {
+    for (let i = 0; i < 1000; i++) {
+      const seen = await this.watch(address);
+      if (!seen.live) return seen;
+      await Bun.sleep(2);
+    }
+    throw new Error("the drill never ended");
   }
 
   async budget() {

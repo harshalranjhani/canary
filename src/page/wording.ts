@@ -1,9 +1,9 @@
-import type { Run } from "../perch/records.ts";
+import type { AnyRun } from "../perch/records.ts";
 
-export const isOurs = (run: Run) => run.cause === "ours";
-export const look = (run: Run) => (isOurs(run) ? "ours" : run.outcome ?? "running");
-export const ending = (run: Run) => (run.cause && !isOurs(run) ? `${run.outcome}, ${run.cause}` : look(run));
-export const when = (run: Run) => run.startedAt.slice(0, 16).replace("T", " ") + " UTC";
+export const isOurs = (run: AnyRun) => run.cause === "ours";
+export const look = (run: AnyRun) => (isOurs(run) ? "ours" : run.outcome ?? "running");
+export const ending = (run: AnyRun) => (run.cause && !isOurs(run) ? `${run.outcome}, ${run.cause}` : look(run));
+export const when = (run: Pick<AnyRun, "startedAt">) => run.startedAt.slice(0, 16).replace("T", " ") + " UTC";
 
 /** A Run can cost a small part of a cent, so small sums keep three figures. */
 export const dollars = (sum: number) => `$${sum >= 1 || sum === 0 ? sum.toFixed(2) : sum.toPrecision(3)}`;
