@@ -639,7 +639,7 @@ sprite-env sprite exec <cage> --no-stream -- sh -c \
 
 **Across a restore.** A hold survives, with the same end time, and still works: a 60 s job started after a restore ran through on the hold set before it. Running jobs don't survive: the cage reboots, and files changed since the checkpoint go back. So a restore also clears away whatever the last run left running, but the driver should set a new hold for each run rather than trust what is left of the old one. The cage's network policy also still applied after a restore.
 
-**Not tested**: a long job under a hold in a cage with a network policy. The hold was accepted there, but no job was run past the idle timeout on it. Ticket 06's first real run should show it.
+**With the network denied**, tested in ticket 06 on 28 December 2026: a job of 660 s, started by the Cage driver under a 13-minute hold in a cage whose policy denied every host, ran without a pause (it wrote the time every 10 s and no gap was longer) with nobody connected to that cage until it had ended.
 
 ### Item 6: repository contents through the GitHub connector
 
@@ -812,7 +812,7 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 - Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
 - Canary's own agent uses the Current arm's model and upstream.
 - The nightly budget is $0.40, with tasks rotated to fit.
-- **What a run costs, measured** on 28 December 2026 (ticket 06) with the Current arm, on the hand-written task in `tasks/durations-with-days`: 10 turns, 85,306 input tokens (66,560 of them from the cache), 1,258 output tokens, 10.8 s and **$0.00186**. The key's own usage rose by the same amount. That is a very small repository with a one-file fix, so expect a real task to cost more. Most of the input is the conversation being sent again each turn, and most of that came from the cache. At this size $0.40 pays for about 200 runs; the budget should be checked again once tasks from a real repository have run (ticket 10).
+- **What a run costs, measured** on 28 December 2026 (ticket 06) with the Current arm, on the hand-written task in `tasks/durations-with-days`: two runs, both passed, took 10 and 11 turns, 85,306 and 104,455 input tokens (66,560 and 85,248 of them from the cache), 1,258 and 1,355 output tokens, 10.8 and 11.4 s, and cost **$0.00186 and $0.00196**. The key's own usage rose by the same $0.0038. That is a very small repository with a one-file fix, so expect a real task to cost more. Most of the input is the conversation being sent again each turn, and most of that came from the cache. At this size $0.40 pays for about 200 runs; the budget should be checked again once tasks from a real repository have run (ticket 10).
 - The drill's weaker model is a setting. Ours is chosen after the first real runs: the cheapest small model that fails the drill tasks, found with Try a model.
 - Nothing here says which cheap model is best. Price is on OpenRouter's list; quality on this code is what the Compared table measures, and Try a model can add another cheap candidate (for example `qwen/qwen4-35b-a3b` or `thinkingmachines/inkling-2-mini`, both near $0.02 input) for a few cents.
 - If StepFun can't be pinned or stops serving either snapshot, pick another upstream that serves both at the same quantization (DeepInfra and Pearl Research did on 28 December) and record the change.
