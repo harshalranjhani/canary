@@ -1,0 +1,140 @@
+import { parseLines } from "../perch/agent-stream.ts";
+import { describe, type Arm } from "../perch/arms.ts";
+import type { Artifacts, Run } from "../perch/records.ts";
+import type { Task } from "../perch/tasks.ts";
+
+/** Text that is safe to put into a page as it is. */
+class Html {
+  constructor(readonly text: string) {}
+}
+
+type Piece = string | number | Html | Piece[] | null | false;
+
+/** Everything put into a template is escaped, unless it came from this function itself. */
+function html(strings: TemplateStringsArray, ...pieces: Piece[]): Html {
+  return new Html(strings.reduce((page, text, i) => page + render(pieces[i - 1] ?? null) + text));
+}
+
+function render(piece: Piece): string {
+  if (piece === null || piece === false) return "";
+  if (piece instanceof Html) return piece.text;
+  if (Array.isArray(piece)) return piece.map(render).join("");
+  return Bun.escapeHTML(String(piece));
+}
+
+function shell(title: string, body: Html) {
+  return html`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/page.js"></script>
+</head>
+<body>
+${body}
+</body>
+</html>
+`.text;
+}
+
+export function notice(message: string, link?: { text: string; href: string }) {
+  return shell(
+    "Canary",
+    html`<main><p>${message}</p><p>${link ? html`<a href="${link.href}">${link.text}</a> · ` : null}<a href="/">Back to the page</a></p></main>`,
+  );
+}
+
+type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; controls: boolean };
+
+export function page({ tasks, arms, runs, controls }: Evidence) {
+  const row = (task: Task, arm: Arm) => html`
+<tr>
+<th scope="row">${task.title}</th>
+<td><div class="squares">${runs.filter((run) => run.task === task.id && run.arm === arm.id).map(square)}</div></td>
+${controls && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}
+</tr>`;
+  return shell(
+    "Canary",
+    html`<main>
+<h1>Canary</h1>
+<p class="lead">Watches the coding agent you pay for, on tasks from your own code.</p>
+<section id="evidence">
+<h2>The evidence</h2>
+${runs.length === 0 && html`<p>No runs yet.</p>`}
+${arms.map((arm) => html`
+<table>
+<caption>${describe(arm)}</caption>
+<tbody>${tasks.map((task) => row(task, arm))}</tbody>
+</table>`)}
+</section>
+</main>
+<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
+  );
+}
+
+function square(run: Run) {
+  return html`<a class="run ${look(run)}" href="/runs/${run.id}" aria-label="Run ${run.id}: ${look(run)}" title="${look(run)}, ${when(run)}"></a>`;
+}
+
+const look = (run: Run) => run.cause ?? run.outcome ?? "running";
+const when = (run: Run) => run.startedAt.slice(0, 16).replace("T", " ") + " UTC";
+
+type Opened = { run: Run; task: Task; arm: Arm; artifacts: Artifacts | null };
+
+export function runPage({ run, task, arm, artifacts }: Opened) {
+  return shell(
+    `${task.title}: ${look(run)}`,
+    html`<main><p class="back"><a href="/">Back to the page</a></p>
+<article>
+<h2><span class="run ${look(run)}"></span> ${task.title}: ${look(run)}</h2>
+<p>${describe(arm)}<br>${when(run)}</p>
+${run.cause === "ours" && html`<p>This run is Canary's own trouble, not the agent's. ${run.note}</p>`}
+${artifacts && numbers(run)}
+<h3>Request</h3>
+<p class="request">${task.request}</p>
+${artifacts && html`
+<h3>Transcript</h3>
+${transcript(artifacts.transcript)}
+<h3>Diff</h3>
+${artifacts.diff ? html`<pre>${artifacts.diff}</pre>` : html`<p>The agent changed nothing.</p>`}
+<h3>Test output</h3>
+<pre>${artifacts.testOutput}</pre>`}
+</article></main>`,
+  );
+}
+
+function numbers(run: Run) {
+  const count = (n: number | null) => (n === null ? "not reported" : n.toLocaleString("en-US"));
+  return html`<dl>
+<div><dt>Turns</dt> <dd>${count(run.turns)}</dd></div>
+<div><dt>Tokens</dt> <dd>${count(run.tokensIn)} in, ${count(run.tokensCached)} from cache, ${count(run.tokensOut)} out</dd></div>
+<div><dt>Time</dt> <dd>${run.seconds === null ? "not reported" : `${run.seconds} s`}</dd></div>
+<div><dt>Cost</dt> <dd>$${(run.cost ?? 0).toFixed(5)}</dd></div>
+<div><dt>Answered by</dt> <dd>${run.model ? html`${run.model} from ${run.upstream}` : "nothing"}</dd></div>
+</dl>`;
+}
+
+function transcript(lines: string) {
+  const parts = parseLines(lines).flatMap((line): Html[] => {
+    if (line.type !== "assistant" && line.type !== "user") return [];
+    const content = line.message?.content;
+    if (!Array.isArray(content)) return [];
+    return content.flatMap((part): Html[] => {
+      if (part.type === "text") return [html`<li><p>${part.text}</p></li>`];
+      if (part.type === "tool_use")
+        return [html`<li><details><summary>${part.name}</summary><pre>${JSON.stringify(part.input, null, 2)}</pre></details></li>`];
+      if (part.type === "tool_result")
+        return [html`<li><details><summary>Result</summary><pre>${plain(part.content)}</pre></details></li>`];
+      return [];
+    });
+  });
+  return parts.length ? html`<ol class="transcript">${parts}</ol>` : html`<p>The agent said nothing.</p>`;
+}
+
+function plain(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((part) => part.text ?? `[${part.type}]`).join("\n");
+  return "";
+}

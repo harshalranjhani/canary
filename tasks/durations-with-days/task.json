@@ -1,0 +1,7 @@
+{
+  "title": "Durations with days",
+  "request": "Show days in long durations\n\nformatDuration(90000) says \"25h\", which is hard to read. Anything of a day or more should start with the days, in the same style as the other units: 90000 is \"1d 1h\" and 86400 is \"1d\". Units that are zero are still left out, and shorter durations don't change.\n\nparseDuration should accept days too, so that it can still read everything formatDuration writes.",
+  "testCommand": "bun test",
+  "targetTests": ["./test/days.test.ts"],
+  "passedBefore": ["./test/duration.test.ts", "./test/timesheet.test.ts"]
+}

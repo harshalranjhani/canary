@@ -1,0 +1,111 @@
+import type { Cage, Job, JobResult } from "../cage.ts";
+
+export type Script = {
+  agent?: Partial<JobResult>;
+  check?: Partial<JobResult>;
+  /** A result that never arrives, as when the Cage dies mid-Run. */
+  hang?: boolean;
+  /** What the platform says when it refuses the restore. */
+  refuseRestore?: string;
+};
+
+/** A Cage that answers from a script and keeps a log of what it was asked. */
+export class FakeCage implements Cage {
+  log: string[] = [];
+  jobs: Job[] = [];
+  disk = new Set<string>();
+  /** The files in the Cage at the moment each job started. */
+  seen: string[][] = [];
+
+  constructor(public script: Script) {}
+
+  async restore(checkpoint: string) {
+    this.log.push(`restore ${checkpoint}`);
+    if (this.script.refuseRestore) throw new Error(this.script.refuseRestore);
+    this.disk.clear();
+  }
+
+  async startJob(job: Job) {
+    this.log.push(job.name.replace(/^run-\d+-/, ""));
+    this.jobs.push(job);
+    for (const path of Object.keys(job.files)) this.disk.add(path);
+    this.seen.push([...this.disk]);
+  }
+
+  async readResult(name: string): Promise<JobResult | null> {
+    if (this.script.hang) return null;
+    const part = name.endsWith("agent") ? this.script.agent : this.script.check;
+    return { exit: 0, outputs: {}, ...part };
+  }
+}
+
+type Response = { provider?: string; model?: string; in?: number; cached?: number; out?: number; cost?: number };
+
+/** Claude Code's stream, in the shape ticket 04 recorded from the real one. */
+export function stream(responses: Response[], ending: object = {}): string {
+  const lines: object[] = [{ type: "system", subtype: "init", claude_code_version: "2.1.286" }];
+  for (const r of responses) {
+    lines.push({
+      type: "stream_event",
+      event: {
+        type: "message_start",
+        message: { model: r.model ?? "deepseek/deepseek-v4.1-flash-1214", provider: r.provider ?? "StepFun" },
+      },
+    });
+    lines.push({
+      type: "stream_event",
+      event: {
+        type: "message_delta",
+        usage: {
+          input_tokens: r.in ?? 0,
+          cache_read_input_tokens: r.cached ?? 0,
+          output_tokens: r.out ?? 0,
+          cost: r.cost ?? 0,
+        },
+      },
+    });
+  }
+  lines.push(
+    { type: "assistant", message: { content: [{ type: "text", text: "Reading <greet.ts> first." }] } },
+    {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "greet.ts" } }] },
+    },
+    { type: "user", message: { content: [{ type: "tool_result", content: "greet.ts updated" }] } },
+    {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      num_turns: 5,
+      // Claude Code's own total is wrong for this model, so nothing may show it.
+      total_cost_usd: 0.111,
+      result: "Greets by name now.",
+      ...ending,
+    },
+  );
+  return lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
+}
+
+export const DIFF = `diff --git a/greet.ts b/greet.ts
+--- a/greet.ts
++++ b/greet.ts
+@@ -1 +1 @@
+-export const greet = () => "hello";
++export const greet = (name: string) => \`hello \${name}\`;
+`;
+
+/** A Run in which everything goes right. */
+export const passing = (): Script => ({
+  agent: {
+    outputs: {
+      stream: stream([
+        { in: 16000, cached: 0, out: 100, cost: 0.001 },
+        { in: 150, cached: 15872, out: 183, cost: 0.00035 },
+      ]),
+      diff: DIFF,
+      exit: "0",
+      seconds: "3.7",
+    },
+  },
+  check: { outputs: { "target-exit": "0", "target-output": "2 pass", "before-exit": "0", "before-output": "7 pass" } },
+});

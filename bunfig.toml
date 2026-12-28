@@ -1,0 +1,3 @@
+[test]
+# tasks/ holds the tests that check an agent's work, not Canary's own.
+root = "src"
