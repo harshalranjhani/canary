@@ -300,7 +300,7 @@ sprite-env sprite exec canary-cage --timeout-ms 600000 -- /bin/sh -lc '…'
 
 ### Getting a repository into the cage without giving it GitHub
 
-The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. Public repositories can simply be cloned while the cage is being built, before its network is locked.
+The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. The patch is the answer, so the perch serves it only once the agent has finished. Public repositories can simply be cloned while the cage is being built, before its network is locked.
 
 GitHub's tarball endpoint redirects to another host (`codeload.github.com`), and the perch can follow it. A tarball can still leave files out without saying so, so the perch checks it against git's own tree hash and reads the tree through the API when they differ. See [Item 6](#item-6-repository-contents-through-the-github-connector).
 
@@ -524,21 +524,21 @@ None of these has been proven unless its entry says so. Any one failing changes 
 
 ### Item 6: repository contents through the GitHub connector
 
-Proven on 28 December 2026 from two real Sprites (since destroyed), a perch and a cage, on private repositories of the Owner's. Every call was a read. `$G` is the connector's `gateway_base_url`, taken from `http://sprite.internal/v1/gateway/list`; no key or header is needed.
+Proven on 28 December 2026 from two real Sprites (since destroyed), a perch and a cage, on private repositories of the Owner's except where a public one is named. Every call was a read. `$G` is the connector's `gateway_base_url`, taken from `http://sprite.internal/v1/gateway/list`; no key or authorization header is needed.
 
 | What | Request | Measured |
 |---|---|---|
 | Recent commits | `GET $G/repos/<owner>/<repo>/commits?per_page=30` | 0.4 s |
 | Files each changed, with line counts | `GET $G/repos/…/commits/<sha>`, one per commit | 30 commits in 1.2 s, 8 at once |
 | Tree at the parent, by tarball | `GET $G/repos/…/tarball/<parent>`, following the redirect | 3.9 MB in 0.6 s |
-| Tree at the parent, through the API | `GET $G/repos/…/git/trees/<tree>?recursive=1`, then `GET $G/repos/…/git/blobs/<sha>` for each file | 267 files in 3.0 s, 16 at once |
+| A whole tree, through the API (public `Seldaek/monolog`, newest commit) | `GET $G/repos/…/git/trees/<tree>?recursive=1`, then `GET $G/repos/…/git/blobs/<sha>` for each file | 267 files in 3.0 s, 16 at once |
 | Patch | `GET $G/repos/…/commits/<sha>` with `Accept: application/vnd.github.patch` or `.diff` | 0.2 s |
 | Pull request for a commit | `GET $G/repos/…/commits/<sha>/pulls` | 0.3 to 0.4 s; title and body returned |
 | Issue or pull request by number | `GET $G/repos/…/issues/<number>` | 0.2 to 0.3 s; a pull request has a `pull_request` field, an issue doesn't |
 
-**The tarball works.** The gateway doesn't follow the redirect. It passes back GitHub's 302, whose address on `codeload.github.com` carries a short-lived token, and the perch's own client fetches that directly (`curl -L`). So the perch's network must allow `codeload.github.com`, and that address must not be logged.
+**The tarball works.** The gateway doesn't follow the redirect. It passes back GitHub's 302, whose address on `codeload.github.com` carries a short-lived token, and the perch's own client fetches that directly (`curl -L`). The perch's network was open; if it is ever limited, it should need `codeload.github.com` allowed. The redirect address must not be logged.
 
-**But a tarball isn't always the whole tree.** GitHub leaves out files the repository marks `export-ignore`, and still answers 200. For the public `Seldaek/monolog`, 138 of 267 files were missing, including all of `tests/`. Reading the same tree through the API gave exactly git's tree. So:
+**But a tarball isn't always the whole tree.** GitHub leaves out files the repository marks `export-ignore`, and still answers 200. For the public `Seldaek/monolog`, 138 of 267 files were missing, including all of `tests/`. Reading the same tree through the API and rebuilding it in git's object store gave exactly git's tree hash; it was not written out as files or handed to the cage. So:
 
 1. Unpack the tarball, `git init`, `git add -Af .`, and compare `git write-tree` with `tree.sha` from `GET $G/repos/…/git/commits/<parent>`.
 2. If they differ, build the tree through the API and compare again.
@@ -554,22 +554,25 @@ Across 40 recent commits in two private repositories, the tarball of the first p
 
 For a merge, `.patch` is the branch's own commits one after another rather than the change against the first parent. Use `.patch` for a commit with one parent and `.diff` for a merge, and compare the tree hash after applying either. A merge that changes binary files needs another way, such as comparing its two trees; that was not tested.
 
-**Handing it to the cage.** The perch put the tarball in a folder and served it from its own private HTTP service, with one grant:
+**Handing it to the cage.** The perch put the tarball in a folder and served it from its own private HTTP service (a few lines of `Bun.serve` that answer for two file names and nothing else), with one grant:
 
 ```sh
-fly sprites services register -o <org> <perch> <service> --port 8095 -- <command>
+fly sprites create <perch> -o <org> --label <perch label> --skip-console
+fly sprites create <cage> -o <org> --label <cage label> --skip-console
+echo '{"rules":[{"domain":"*","action":"deny"}]}' | fly sprites network-policy set -o <org> -s <cage> --yes --file -
+fly sprites services register -o <org> <perch> <service> --port 8095 -- /opt/s2-default/bin/bun /tmp/files.ts
 fly sprites grants create <grant> -o <org> --service <service> --source-label <cage label> --target-label <perch label>
 ```
 
-The cage, with its network denied (`{"rules":[{"domain":"*","action":"deny"}]}`), fetched `http://<service>--<perch>.sprite.internal/parent.tgz`: 526 KB in 0.07 s. It unpacked the tree, applied the patch, and got git's exact tree hash both times. Before the grant the same request failed; with no login from the internet the service answered 302. The tarball has no `.git` folder, history or credential in it.
+The cage, with its network denied, fetched `http://<service>--<perch>.sprite.internal/parent.tgz`: 526 KB in 0.07 s. Its tree hash was exactly git's after unpacking, and again after applying the patch. Before the grant the same request failed; with no login from the internet the service answered 302. The tarball has no `.git` folder, history or credential in it.
 
-**The cage could still reach GitHub during this proof**, though the hand-over didn't use it. The connector was still open to every Sprite, so the cage's `GET /user` through it got 200 even with its network denied. Denying the network doesn't close a connector; limiting GitHub to the label `perch` does that, and it is still waiting for the Owner (item 3). That limit, and the perch reading GitHub under it, are untested.
+**The cage could still reach GitHub during this proof**, though the hand-over didn't use it. The connector was still open to every Sprite, so the cage's `GET /user` through it got 200 even with its network denied. Denying the network doesn't close a connector; limiting GitHub to the label `perch` should, and that is still waiting for the Owner (item 3). That limit, and the perch reading GitHub under it, are untested.
 
 **For the tickets that build on this**
 
 - The patch is the answer. The grant stays open while the agent works, so the perch must not serve the patch, or the commit's tests, until the agent has finished. In the proof it answered 404 until released.
-- Commit details carry the file list 07 needs, at one request per commit. The connector allows 2,000 requests a minute and GitHub 5,000 an hour.
-- Not tested: a commit that closes an issue, since no private repository had one; reading an issue by number was. Also not tested: symlinks, submodules and Git LFS files. The tree hash would show a missing file but not fetch it.
+- Commit details carry the file list ticket 07 needs, at one request per commit. The connector allows 2,000 requests a minute and GitHub's own answers gave a limit of 5,000 an hour.
+- Not tested: a commit that closes an issue, since a search of the Owner's repositories found none; reading an issue by number was. A GraphQL query (`POST $G/graphql`) for a commit's pull request and the issues it closes was answered, with an empty list of issues. Also not tested: symlinks, submodules and Git LFS files. The tree hash would show a missing file but not fetch it.
 
 ### Item 9: a public page beside a private Owner service
 
