@@ -180,6 +180,8 @@ function section(command: string, outputs: Record<string, string>, which: string
 
 /** Starts a job in the Cage and waits for its result. */
 export async function doJob(run: JobPlan, job: Job): Promise<JobResult> {
+  // The Perch can have been stopped while the Cage was being restored.
+  run.signal.throwIfAborted();
   await run.cage.startJob(job);
   const deadline = Date.now() + (run.waitSeconds ?? job.seconds) * 1000;
   let missed = 0;

@@ -17,11 +17,13 @@ const OUTPUT_CHARACTERS = 20_000;
 
 /** Runs a Task's check without the fix and with it, three times each. No model is involved. */
 export async function prove(plan: ProofPlan): Promise<Finding> {
-  const { cage, checkpoint, kit, fixed } = plan;
+  const { cage, checkpoint, kit, fixed, signal } = plan;
   let output = "";
   const passes = async (start: Files, wanted: boolean) => {
     let count = 0;
     for (let time = 0; time < TIMES; time++) {
+      // A Perch stopped by now has nothing more to do with the Cage, which another may be using.
+      signal.throwIfAborted();
       await cage.restore(checkpoint);
       const checked = await check(plan, "proof", kit, { start });
       if (checked.passed) count++;
