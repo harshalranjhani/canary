@@ -11,5 +11,6 @@
 - [ ] The same job completes with the Cage's network denied, or the hosts it must be allowed are listed
 - [ ] Turns, tokens, cost, and the model id and upstream provider the API reported are read from the agent's output
 - [ ] The Cage has no GitHub connector and a request to GitHub from it fails
+- [ ] The model is `deepseek/deepseek-v4.1-flash-1214` pinned to the upstream spec.md names for the Current Arm; if that upstream can't be pinned, another serving both snapshots at one quantization is chosen and spec.md is updated
 - [ ] The exact settings that made it work are recorded so a later ticket can reuse them
 - [ ] spec.md's items 1, 3, 4, 5 and 11 are marked proven or failed, with the findings and the date; the spec says which agent version one ships with, or that the Bare Arm is version one

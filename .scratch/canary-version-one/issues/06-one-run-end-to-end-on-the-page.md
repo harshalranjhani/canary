@@ -12,4 +12,4 @@
 - [ ] The Run's outcome, transcript, diff, test output, turns, tokens, seconds, cost and reported model id are stored
 - [ ] The page shows the Run as a square coloured by outcome, and opening it shows its evidence
 - [ ] A test drives this through the Perch's HTTP surface with a fake Cage and fake connectors, and uses a real temporary database
-- [ ] The same flow works once against the real Cage
+- [ ] The same flow works once against the real Cage, using the Current Arm from spec.md's "What our own Canary watches"; the measured tokens and cost of that Run replace the guess written there

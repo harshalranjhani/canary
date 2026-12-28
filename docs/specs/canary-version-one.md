@@ -96,7 +96,7 @@ There is no hosted service. Each Owner has their own Canary; ours, made public, 
 54. As a Visitor, I want a grid of Tasks by Night with a square per Run coloured by outcome, so that I can see exactly which Runs failed.
 55. As a Visitor, I want clicking a square to open that Run in a side drawer, so that I can read the evidence without leaving the page.
 56. As a Visitor, I want a table comparing the Arms by pass rate, median time and median cost, so that I can see which does better on this code.
-57. As a Visitor, I want each Arm shown as what it is, such as "Claude Code 2.1.286 · claude-opus-5-6", so that I don't need to learn Canary's words.
+57. As a Visitor, I want each Arm shown as what it is, such as "Claude Code 2.1.286 · deepseek-v4.1-flash-1214 · via OpenRouter (StepFun)", so that I don't need to learn Canary's words.
 58. As a Visitor, I want to read what is measured, through which Door, and how it is kept honest, so that I can judge the claim.
 59. As a Visitor, I want a table of what Canary needs from Sprites and what Sprites give, so that I can see why it runs there.
 60. As a Visitor on a phone, I want the first screen and the drill to work fully, so that I can follow a link from a social post.
@@ -239,6 +239,7 @@ There is no prior art in this repository; these are its first tests. Bun's built
 
 - **Deadline.** Submissions close at 13:30 IST on Saturday 2 January 2027. Everything must be written during Hack-mas, in this repository, with no code from elsewhere.
 - **Cut order if time runs short**: Try a model; adding a second repository; other vendors' agents; the outcomes-only view (a Canary on a private repository then simply can't be made public); live proof in setup; the Song. Never cut: proving Tasks, the restore before every Run, the statistics, the drill, the install script.
+- **Our own Canary's Arms and money.** About $3 of OpenRouter credit covers the build and the demo. Our Canary watches small, cheap models only, pinned as listed in spec.md under "What our own Canary watches", on a nightly budget of $0.40.
 - **Demo repositories.** A first count of the Owner's public repositories found few commits that changed code and tests together (13, 6, 5 and 4 in the best four). Ten proven Tasks may need two repositories, or one small open-source project added and named on the page.
 - **Observed on 27 and 28 December.** These are not yet all written into spec.md:
   - The dashboard has an OpenRouter connector that takes an API key (seen 28 December; an earlier search of the catalogue missed it). Nothing has been sent through it yet. A connector is given to Sprites by name prefix or labels, and reaches none if both are left empty; the prefix `canary-` covers Canary's Sprites.

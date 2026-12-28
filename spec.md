@@ -85,7 +85,7 @@ That developer is the **Owner** of their Canary. Anyone else looking at a Canary
 
 - One repository of their own (more can be added later).
 - Which commits to use as tasks, or "take the best ten".
-- Which arms to compare (default: the current model and the one before it, both through Claude Code).
+- Which arms to compare (default: the current snapshot of a model and the one before it, through the same coding agent and the same upstream).
 - A nightly budget (default $5) and a time for the nightly run.
 - Connectors in their Fly dashboard: GitHub, OpenRouter (or a model provider's own connector), and optionally Deepgram.
 
@@ -122,7 +122,7 @@ A router may send the same request to different upstream hosts on different nigh
 
 1. **Pinned.** The request names one upstream provider and turns fallbacks off. If the router can't honour that, the run fails as "ours" rather than being answered by someone else.
 2. **Recorded.** The upstream provider and model id reported in each response are kept with the run. A change in either is shown on the page.
-3. **Labelled.** The arm is shown with its door, for example "Claude Code 2.1.286 · claude-opus-5-6 · via OpenRouter". It is never presented as the direct door.
+3. **Labelled.** The arm is shown with its door, for example "Claude Code 2.1.286 · deepseek-v4.1-flash-1214 · via OpenRouter (StepFun)". It is never presented as the direct door.
 4. **Compared with itself.** Its baseline is its own earlier runs. Beside a direct arm in the Compared table, the difference in door is visible.
 
 With those, a router arm is a fair thing to measure, and for an Owner who uses OpenRouter day to day it is the right one: it is the door they actually use.
@@ -387,6 +387,8 @@ The model is the real cost. Fly's own customer story puts a complete coding task
 | 8 tasks, once each | 8 | about $5 |
 | 10 tasks, three times each | 30 | about $19 |
 
+That figure is for a frontier model. A small model costs a fraction of it, and the upstream matters as much as the model: on 28 December OpenRouter listed `deepseek/deepseek-v4.1-flash-1214` from about 70 upstream endpoints, from $0.02 to $0.90 per million input tokens, at different quantizations (4-bit, 8-bit, or unstated). The price shown for a model is its cheapest upstream's. An unpinned request could land on any of them, which is why arms are pinned.
+
 So there is a nightly budget (default $5), set by the Owner at setup, where the cost of the first comparison is shown before it runs. Canary rotates tasks to stay inside it, and runs the full set weekly. A smaller budget means a change takes more nights to confirm, and the page says how many.
 
 ## Deciding what counts as a change
@@ -405,7 +407,8 @@ Honest arithmetic: with 30 runs a night, telling 80% from 60% with reasonable co
 
 Five days can't show drift. So on day one it compares arms instead, on the same tasks and the same checkpoint:
 
-- last model against this one (for example claude-opus-5-5 against claude-opus-5-6),
+- last model against this one (for example the October snapshot of a model against the December one),
+- one upstream against another for the same model (for example the cheapest quantized host against a full-precision one), which is the cost against quality question in its plainest form,
 - one agent against another (Claude Code against Codex against Gemini CLI), where the connectors allow.
 
 That answers the other question people are asking that week: "where should I move to?". It also fills the page with real data on the first day. Nightly runs start as early in the week as possible so that submission day has four or five real nights behind it.
@@ -425,7 +428,7 @@ Three things, and nothing else above the fold:
 ### Below it
 
 - **The evidence**, as one unit: pass rate by night for each arm with the baseline as a band, and under it the grid, tasks down and nights across, a square per run coloured by outcome.
-- **Compared**: a small table of pass rate, median time and median cost. Each arm is shown as what it is, with its door ("Claude Code 2.1.286 · claude-opus-5-6 · via OpenRouter"); the word "arm" doesn't appear on the page.
+- **Compared**: a small table of pass rate, median time and median cost. Each arm is shown as what it is, with its door ("Claude Code 2.1.286 · deepseek-v4.1-flash-1214 · via OpenRouter (StepFun)"); the word "arm" doesn't appear on the page.
 - **How it works, and how it's kept honest**: the Sprites table below, what is measured, through which door, tonight's budget, and how many nights a change would take to confirm.
 
 Clicking a square opens that run in a side drawer: the request, the transcript, the diff, the test output and the cause. The Visitor never leaves the page.
@@ -582,6 +585,22 @@ The demo needs the Owner's own public repositories, so every transcript and diff
 | `alfred-workflows` and `paste` together | | 19 |
 
 That is thin for ten proven tasks from one repository. Start with `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
+
+**Arms and money.** Our own Canary has about $3 of OpenRouter credit for the build and the demo together, on a key capped at that. So it watches a small, cheap model and never a frontier one. Prices are per million tokens, input then output, read from OpenRouter on 28 December 2026:
+
+| Arm | Model | Pinned upstream | Price | What it answers |
+|---|---|---|---|---|
+| Current | `deepseek/deepseek-v4.1-flash-1214` | StepFun, 8-bit | $0.075, $0.30 | The one being watched |
+| Previous | `deepseek/deepseek-v4.1-flash-1017` | StepFun, 8-bit | $0.075, $0.30 | Did the December update help on this code? |
+| Cheapest | `deepseek/deepseek-v4.1-flash-1214` | PrimaLabs, 4-bit | $0.02, $0.10 | Does the cheapest host cost passes? |
+
+- Current and Previous share one upstream at one quantization, so the only difference between them is the snapshot.
+- Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
+- Canary's own agent uses the Current arm's model and upstream.
+- The nightly budget is $0.40, with tasks rotated to fit. A guess before any real run: a run of about 300,000 input tokens costs 1 to 3 cents on these prices, less with caching. Ticket 06 replaces the guess with a measured figure.
+- The drill's weaker model is the cheapest small model that fails the drill tasks, chosen in ticket 17.
+- Nothing here says which cheap model is best. Price is on OpenRouter's list; quality on this code is what the Compared table measures, and Try a model can add another cheap candidate (for example `qwen/qwen4-35b-a3b` or `thinkingmachines/inkling-2-mini`, both near $0.02 input) for a few cents.
+- If StepFun can't be pinned or stops serving either snapshot, pick another upstream that serves both at the same quantization (DeepInfra and Pearl Research did on 28 December) and record the change.
 
 ## Risks
 
