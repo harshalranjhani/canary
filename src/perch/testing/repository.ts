@@ -42,7 +42,7 @@ export function fakeGitHub(repository: Repository) {
     const [, asked, rest] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(.+)$/) ?? [];
     const missing = Response.json({ message: "Not Found" }, { status: 404 });
     if (asked !== name || !rest) return missing;
-    if (refuses) return Response.json({ message: refuses.message }, { status: refuses.status });
+    if (refuses) return Response.json({ message: refuses.message }, { status: refuses.status, headers: { location: "https://api.github.test/" } });
     if (rest === "commits") {
       if (!details.length) return Response.json({ message: "Git Repository is empty." }, { status: 409 });
       const size = Number(query.get("per_page") ?? 30);

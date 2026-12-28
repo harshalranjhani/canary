@@ -18,10 +18,12 @@ export function tellingWords(text: string) {
   const plain = text
     .replace(/<!--[^]*?-->/g, " ")
     .replace(/^[A-Z][\w-]*-(by|id): .*$/gim, " ") // trailers
+    .replace(/^\W*(generated (with|by)|cherry picked from) .*$/gim, " ")
     .replace(/^Merge (pull request|branch|remote-tracking branch|tag) .*$/gm, " ")
     .replace(/^#\s.*$/gm, " ") // git's list of conflicts
     .replace(/https?:\/\/\S+/g, " ")
-    .replace(/\S*\w\.[a-z]\w{0,4}\b/g, " ") // file names
+    .replace(/[\w./-]*#\d+/g, " ")
+    .replace(/(?!\b[A-Z][a-z]+\.js\b)(?<!\S)\S*\w\.[a-z]\w{0,4}\b/g, " ") // file names, but not Node.js
     .replace(/\b[0-9a-f]{7,40}\b/g, " "); // commits
   let telling = 0;
   for (const { segment, isWordLike } of words.segment(plain))

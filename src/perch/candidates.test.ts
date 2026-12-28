@@ -45,10 +45,14 @@ for (const [what, changed, listed] of sizes) {
 const said: [string, boolean][] = [
   ["Show days in long durations", true],
   ["fix: keep the login redirect", true],
+  ["Support Node.js", true],
   ["長い期間に日数を表示する", true],
   ["wip", false],
   ["fix tests", false],
   ["Update src/clock.ts", false],
+  ["Fix acme/sundial#7", false],
+  ["wip\n\n🤖 Generated with [Some Tool](https://example.com)", false],
+  ["fix\n\n(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)", false],
   ["Address review comments", false],
   ["chore: release v1.4.2", false],
   ["misc fixes\n\nSigned-off-by: Some Body <some.body@example.com>", false],
@@ -82,6 +86,7 @@ const linked: [string, Commit, string | null][] = [
   ],
   ["came from a pull request that doesn't say it either", { message: "wip", files: small, pull: 9 }, null],
   ["links to an issue that isn't there", { message: "Fix #70", files: small }, null],
+  ["links to an issue by its repository's name", { message: `Fix ${REPOSITORY}#7`, files: small }, "Issue #7 says what was wanted"],
   ["links to another repository's issue", { message: "Fix other/clock#7", files: small }, null],
 ];
 for (const [what, commit, reason] of linked) {
@@ -233,4 +238,32 @@ test("a Visitor can't look for candidates", async () => {
   const response = await fetch(new URL(`/candidates?repository=${REPOSITORY}`, perch.page));
   expect(response.status).toBe(404);
   expect(await response.text()).not.toContain("Show the time");
+});
+
+const pairs: [string, string, boolean][] = [
+  ["billing/models.py", "billing/tests.py", true],
+  ["src/lib.rs", "src/tests.rs", true],
+  ["index.js", "test.js", true],
+  ["lib/Clock.pm", "t/clock.t", true],
+  ["src/clock.cc", "src/clock_unittest.cc", true],
+  ["src/Clock.java", "src/test/java/ClockTest.java", true],
+  ["src/clock.go", "src/clock_test.go", true],
+  ["src/clock.ts", "spec/openapi.yaml", false],
+  ["src/clock.ts", "test/README.md", false],
+  ["test/fixtures/table.md", "test/table.test.ts", false],
+  ["src/latest.ts", "src/contest.ts", false],
+];
+for (const [one, other, listed] of pairs) {
+  test(`a commit changing ${one} and ${other} is ${listed ? "listed" : "left out"}`, async () => {
+    const { best } = await candidatesOf({ message: "Ring a bell on the hour", files: { [one]: "a\n", [other]: "b\n" } });
+    expect(best).toHaveLength(listed ? 1 : 0);
+  });
+}
+
+test("a renamed repository is said to be renamed, and not followed outside the connector", async () => {
+  const refuses = { status: 301, message: "Moved Permanently" };
+  const { browser } = perchWith({ repository: { name: REPOSITORY, commits: [FIRST], refuses } });
+  const { status, text } = await browser.askForCandidates(REPOSITORY);
+  expect(status).toBe(404);
+  expect(text).toContain("owner/clock has been renamed on GitHub. Ask for it by its new name.");
 });

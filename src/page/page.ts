@@ -1,6 +1,6 @@
 import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
-import type { Candidate, Search } from "../perch/candidates.ts";
+import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Artifacts, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 
@@ -101,14 +101,15 @@ ${list(others)}`}
 function noCandidates(repository: string, { read, leftOut }: Search) {
   if (read === 0) return html`<p>${repository} has no commits yet.</p>`;
   const was = (n: number) => (n === 1 ? "was" : "were");
-  const reasons: [number, string][] = [
-    [leftOut["not code and tests"], "didn't change tests and other files together"],
-    [leftOut["too big"], `${was(leftOut["too big"])} too big`],
-    [leftOut["nothing asked"], "didn't say what was wanted"],
-    [leftOut["nothing before it"], "had no commit before it"],
-  ];
+  const words: Record<LeftOut, (n: number) => string> = {
+    "not code and tests": () => "didn't change tests and other files together",
+    "too big": (n) => `${was(n)} too big`,
+    "nothing asked": () => "didn't say what was wanted",
+    "nothing before it": () => "had no commit before it",
+  };
+  const reasons = (Object.keys(words) as LeftOut[]).filter((why) => leftOut[why] > 0);
   return html`<p>Canary read the last ${read === 1 ? "commit" : `${read} commits`}, and none would make a good task. A good task is a small commit that changed code and its tests together and says what was wanted.</p>
-<ul>${reasons.filter(([n]) => n > 0).map(([n, why]) => html`<li>${n} ${why}</li>`)}</ul>
+<ul>${reasons.map((why) => html`<li>${leftOut[why]} ${words[why](leftOut[why])}</li>`)}</ul>
 <p>Try another repository.</p>`;
 }
 

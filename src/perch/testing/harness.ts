@@ -63,7 +63,7 @@ function fakeGateway({ openrouter, repository, github }: Connected) {
 export type Setup = {
   script?: Script;
   records?: string;
-  /** Whether OpenRouter is. */
+  /** Whether OpenRouter is connected. */
   connected?: boolean;
   /** The repository GitHub has. */
   repository?: Repository;

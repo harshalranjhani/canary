@@ -176,7 +176,7 @@ Given a repository, Canary reads recent commits through the GitHub connector and
 - are small (default: under 200 changed lines outside tests, at most 8 files),
 - have a message that says what was wanted, or link to an issue or pull request that does.
 
-It looks at the last 300 commits. The rules are plain code, with no model involved: a message says what was wanted when, leaving out words like "fix", "update" and "tests", file names and links, at least two words remain. The best candidates change code rather than only documents, add to the tests, explain the request in more than a title, and are small.
+It looks at the last 300 commits. The rules are plain code, with no model involved: a message says what was wanted when, leaving out words like "fix", "update" and "tests", file names and links, at least two words remain. The best candidates change code rather than only documents, add to the tests, explain the request in more than a title, and are small. The first commit, a commit that only deletes tests or only moves files, and a merge that repeats a single listed commit are left out too.
 
 It shows the candidates with a one-line reason each. You pick, or let it take the best ten.
 

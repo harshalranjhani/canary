@@ -1,4 +1,4 @@
-import type { Changed, Detailed, GitHub, Thread } from "./github.ts";
+import type { ChangedFile, DetailedCommit, GitHub, Thread } from "./github.ts";
 import { saysWhatWasWanted, tellingWords } from "./wording.ts";
 
 /** A commit that would make a good Task, with one line on why. */
@@ -45,14 +45,15 @@ export async function findCandidates(github: GitHub): Promise<Search> {
 
 type Judged = Candidate & { merit: number };
 
-async function consider({ sha, commit, parents, files = [] }: Detailed, github: GitHub): Promise<Judged | LeftOut> {
+async function consider({ sha, commit, parents, files = [] }: DetailedCommit, github: GitHub): Promise<Judged | LeftOut> {
   const tests = files.filter(isTest);
   const others = files.filter((file) => !isTest(file));
+  const changed = linesOf(others);
   // With no commit before it there is nothing for a Task to start from.
   if (!parents.length) return "nothing before it";
-  // Deleted tests leave nothing to check a Task with.
-  if (tests.every((file) => file.status === "removed") || !others.length) return "not code and tests";
-  const changed = others.reduce((sum, file) => sum + file.additions + file.deletions, 0);
+  // Moved files count for nothing, and deleted tests or notes about them leave nothing to check a Task with.
+  const checks = tests.filter((file) => file.status !== "removed" && !PROSE.test(file.filename));
+  if (!linesOf(checks) || !changed) return "not code and tests";
   if (changed >= LINES || files.length > FILES) return "too big";
   const source = saysWhatWasWanted(commit.message)
     ? "The message says what was wanted."
@@ -68,7 +69,7 @@ async function consider({ sha, commit, parents, files = [] }: Detailed, github: 
 }
 
 /** What makes one candidate better than another: code to change, tests that ask for something new, a full request, a small change. */
-function merit(message: string, others: Changed[], tests: Changed[], changed: number) {
+function merit(message: string, others: ChangedFile[], tests: ChangedFile[], changed: number) {
   let points = 0;
   if (others.some(({ filename }) => !NOT_CODE.test(filename))) points += 4;
   if (tests.some(({ additions }) => additions > 0)) points += 2;
@@ -93,43 +94,58 @@ async function linkedSource(sha: string, message: string, isMerge: boolean, gith
   return pull ? describe(pull, true) : null;
 }
 
-/** The numbers of this repository's issues and pull requests a message mentions: "#12", or a full address. */
+/** The numbers of this repository's issues and pull requests a message mentions: "#12", "owner/name#12" or a full address. */
 function mentions(message: string, repository: string) {
-  const short = [...message.matchAll(/(?<![\w/&#])#(\d+)\b/g)].map(([, number]) => number);
-  const full = [...message.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)/gi)]
+  const short = [...message.matchAll(/(?<![\w/&#.-])#(\d+)\b/g)].map(([, number]) => number);
+  const full = [...message.matchAll(/(?<![\w.-])([\w-]+\/[\w.-]+)(?:\/issues\/|\/pull\/|#)(\d+)/gi)]
     .filter(([, named]) => named!.toLowerCase() === repository.toLowerCase())
     .map(([, , number]) => number);
   return [...new Set([...short, ...full].map(Number))].slice(0, MENTIONS);
 }
 
 /** Whether a merge brought in a single commit that is itself a candidate, and so is the same change twice. */
-function repeats({ parents, files }: Detailed, good: Map<string, Detailed>) {
+function repeats({ parents, files }: DetailedCommit, good: Map<string, DetailedCommit>) {
   const brought = parents[1] && good.get(parents[1].sha);
-  const shape = (changed: Changed[] = []) => changed.map((f) => `${f.filename} ${f.additions} ${f.deletions}`).sort().join("\n");
+  const shape = (changed: ChangedFile[] = []) => changed.map((f) => `${f.filename} ${f.additions} ${f.deletions}`).sort().join("\n");
   return Boolean(brought) && shape(files) === shape(brought!.files);
 }
 
-const TEST_FOLDER = /(^|\/)(tests?|__tests__|specs?|e2e|testing|testdata|__snapshots__|__mocks__|androidTest)\//;
-const TEST_NAME = /([._-](test|spec)\.\w+|(^|\/)(test_[^/]*|conftest)\.py|[a-z\d](Tests?|Spec)\.(java|kt|scala|groovy|php|cs|swift))$/;
-const NOT_CODE = /\.(md|mdx|rst|adoc|txt|json|ya?ml|toml|lock|svg|png)$/i;
+const TEST_FOLDER = /(^|\/)(tests?|__tests__|e2e|testing|testdata|__snapshots__|__mocks__|androidTest)\//;
+const SPEC_FOLDER = /(^|\/)specs?\//;
+const TEST_NAME =
+  /([._-](test|spec|cy|unittest)\.\w+|(^|\/)tests?\.\w+|(^|\/)(test_[^/]*|conftest)\.py|(^|\/)t\/.*\.t|[a-z\d](Tests?|Spec)\.(java|kt|scala|groovy|php|cs|swift))$/;
 const PROSE = /\.(md|mdx|rst|adoc)$/i;
+const NOT_CODE = /\.(md|mdx|rst|adoc|txt|json|ya?ml|toml|lock|svg|png)$/i;
 
-/** By its path, as test runners do. Prose in a folder called "spec" is not a test. */
-function isTest({ filename }: Changed) {
-  return TEST_NAME.test(filename) || (TEST_FOLDER.test(filename) && !PROSE.test(filename));
+/** By its path, as test runners do. A folder called "spec" often holds documents, so only code there counts. */
+function isTest({ filename }: ChangedFile) {
+  return TEST_NAME.test(filename) || TEST_FOLDER.test(filename) || (SPEC_FOLDER.test(filename) && !NOT_CODE.test(filename));
+}
+
+function linesOf(files: ChangedFile[]) {
+  return files.reduce((sum, file) => sum + file.additions + file.deletions, 0);
 }
 
 function count(n: number, thing: string) {
   return `${n} ${thing}${n === 1 ? "" : "s"}`;
 }
 
-/** Does the same to every item, a few at a time, and answers in their order. */
+/** Does the same to every item, a few at a time, and answers in their order. One failure ends it all. */
 async function eachOf<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   const queue = items.entries();
+  let failed = false;
   await Promise.all(
     Array.from({ length: AT_ONCE }, async () => {
-      for (const [i, item] of queue) results[i] = await work(item);
+      for (const [i, item] of queue) {
+        if (failed) return;
+        try {
+          results[i] = await work(item);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
     }),
   );
   return results;
