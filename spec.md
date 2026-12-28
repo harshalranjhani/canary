@@ -135,9 +135,23 @@ Claude Code speaks Anthropic's API, and OpenRouter answers in that format throug
 
 ### Install
 
-One script in this repository, run from the Owner's machine with the Fly CLI. It creates the perch and the cage in the Owner's organisation, sets the labels, the grants and the schedule, starts the perch's two services, and prints the URL of the setup screen. About a minute.
+One script in this repository, [scripts/install.sh](scripts/install.sh), run from the Owner's machine with the Fly CLI. It creates the perch and the cage in the Owner's organisation, sets the labels, the grants and the schedule, starts the perch's two services, and prints the URL of the setup screen. Under a minute.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
+```
 
 Running the script again updates Canary's own code. It does not touch the cage's checkpoint, so the arms and the measurements are undisturbed. There is no other update mechanism in version one.
+
+How it works (ticket 16, 28 December 2026):
+
+- **Checked before anything is made**: the Fly CLI, a login, the organisation, and room. The Sprites API's `GET /v1/organization` gives `active_sprite_limit`. A limit of 3 or less is taken to be the Free plan, where it counts every Sprite; on the other plans it counts only those running at once, so there is always room. The account here reads 100, so the Free plan's own answer hasn't been seen.
+- **What is there is left alone**, so a second run carries on from an install that was cut short, and an update changes only the code. The cage is never touched again once it has its first checkpoint, `canary-empty`. The run time, the records and whether the page is public stay as they are.
+- **An update is refused while something is under way** (a night, a drill, a build, setup), because it restarts Canary, which would cut that off. The script asks the Owner service, at `/under-way`.
+- The perch fetches the code itself, from this repository's main branch. The example tasks in `tasks/` are left out, so that a new Owner's nights run only their own.
+- The nights are at 02:30 in the time zone of the computer the script is run on. A zone can't be changed in place: delete the automation `canary-night` and run the script again.
+- `CANARY_ORG` names an organisation other than `personal`, and `CANARY_NAME` starts the Sprites' names with something other than `canary`. The top of the script lists all it takes.
+- Measured on real Sprites (since destroyed): 36 s from nothing, 17 s for an update. The Fly CLI's own usage reporting was turned off for both: it added 5 s to every command on the machine used, and the first install took 157 s with it on.
 
 ### Sign-in
 
@@ -244,7 +258,7 @@ On a schedule (default 02:30 in the owner's time zone), for each task and each a
 
 How that works (ticket 10, 28 December 2026):
 
-- **The schedule** is an automation on the perch called `canary-night`, made from outside by [scripts/schedule-nights.sh](scripts/schedule-nights.sh). At the owner's time it posts to `/nights` on the Owner service. If the cage is in use the answer is 503, and `curl` asks again each minute for up to two hours.
+- **The schedule** is an automation on the perch called `canary-night`, made from outside by [scripts/install.sh](scripts/install.sh). At the owner's time it posts to `/nights` on the Owner service. If the cage is in use the answer is 503, and `curl` asks again each minute for up to two hours.
 - **The time zone lives in the schedule.** Only the Fly CLI can set one; `sprite-env` inside the perch has no option for it, but it can read it, and it can change the time and leave the zone as it was. So the perch reads the zone from the schedule when it starts, and a night belongs to the day it began there.
 - **The plan.** A task is taken for every arm or not at all, as many as the budget is likely to cover, those that waited longest first. A run is expected to cost the dearest of that task's last three with that arm in the past week; failing those, the arm's average, or an even share of the budget if that is less; failing that, a guess written with the arm ($0.01 for ours). So one costly run holds its own task back for a week and no other, and every task gets its try.
 - **The budget holds during the night too.** Before each run, what was spent and what the rest of that task is likely to cost must still fit, or the night ends there and says so. One run that costs far more than expected can still go over: nothing stops a run on its cost. What Canary's own agent spends reading a failure isn't counted.
@@ -628,7 +642,7 @@ None of these has been proven unless its entry says so. Any one failing changes 
 7. **Deepgram text-to-speech through its connector.** **Proven on 28 December 2026**; see [Item 7](#item-7-the-song-through-the-deepgram-connector).
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated. **The proving half is proven, 28 December 2026** (ticket 08): on real Sprites, one commit of `paste` was proven and one rejected because its tests pass without the fix. A real agent has not attempted such a task yet.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install. **Proven on 28 December 2026**; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
-10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
+10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner. **Neither proven nor failed yet, 28 December 2026** (ticket 16): it worked from nothing in the Owner's `personal` organisation, with no Sprites or grants of Canary's there, but the connectors were already connected, so the dashboard step hasn't been seen. A clean organisation is still to be tried.
 11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. **Proven on 28 December 2026** for StepFun at 8-bit, both snapshots. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 
 ### Items 1, 3, 4, 5 and 11: Claude Code through the OpenRouter connector

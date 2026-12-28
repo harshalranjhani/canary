@@ -17,7 +17,7 @@ export interface NightSchedule {
   setTime(time: string): Promise<void>;
 }
 
-/** Made from outside by scripts/schedule-nights.sh. */
+/** Made from outside by scripts/install.sh. */
 const NAME = "canary-night";
 
 export const spriteSchedule: NightSchedule = {

@@ -13,7 +13,7 @@ if (!CANARY_CAGE || !CANARY_CHECKPOINT) throw new Error("Set CANARY_CAGE and CAN
 const nightlyBudget = Number(CANARY_BUDGET || 5);
 if (!(nightlyBudget > 0)) throw new Error("CANARY_BUDGET is a number of dollars.");
 
-/** Where the Owner is, by the schedule that starts each Night (scripts/schedule-nights.sh). */
+/** Where the Owner is, by the schedule that starts each Night (scripts/install.sh). */
 async function scheduledZone() {
   for (let tries = 1; ; tries++) {
     try {

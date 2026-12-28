@@ -133,6 +133,7 @@ main() {
   schedule_nights
   start_services
   address=$(sprites services status -o "$org" "$perch" owner --json | sed -n 's/.*"public_url": *"\([^"]*\)".*/\1/p')
+  [ -n "$address" ] || stop "Canary is running, but Fly.io didn't give its address. \"$fly sprites services list -o $org $perch\" shows it."
   say ""
   say "Your Canary is ready. Open its setup screen, signed in to Fly.io:"
   say "  $address/setup"
