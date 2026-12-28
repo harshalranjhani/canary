@@ -116,7 +116,7 @@ Passing or failing is never decided by a model: it is the test command's exit. C
 
 A **door** is the way a model is reached: the provider's own API, a router such as OpenRouter, or a subscription. The same model can behave differently through different doors, so the door is part of the arm and is shown wherever the arm is.
 
-Version one's default door is **OpenRouter**, through Fly's own OpenRouter connector: the Owner gives Fly their OpenRouter key in the dashboard and says which Sprites may use it, and the key stays with Fly. One connector reaches every model OpenRouter carries, so the arms, Canary's own agent and Try a model all need only this one. The connector was seen in the dashboard on 28 December 2026; nothing has been sent through it yet.
+Version one's default door is **OpenRouter**, through Fly's own OpenRouter connector: the Owner gives Fly their OpenRouter key in the dashboard and says which Sprites may use it, and the key stays with Fly. One connector reaches every model OpenRouter carries, so the arms, Canary's own agent and Try a model all need only this one. On 28 December 2026 a Sprite read the key's limit and a model's endpoint list through it; no model has been called through it yet.
 
 A router may send the same request to different upstream hosts on different nights, which is the kind of unseen change Canary exists to rule out. So every arm through a router follows four rules:
 
@@ -318,7 +318,9 @@ Fly's site also lists a **Codex (ChatGPT subscription)** connector, but it was n
 
 So version one measures API doors, OpenRouter by default, and says which on the page. A subscription lane may behave differently from the API. If the Codex subscription connector appears, it becomes an arm.
 
-No connector was connected on the account on 27 December. On 28 December the Owner connected GitHub, OpenRouter and Deepgram. When this was written, none had been checked from a Sprite. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix or by labels; with both left empty it reaches no Sprite. Canary's Sprites are all named `canary-…`, so the prefix `canary-` covers them.
+No connector was connected on the account on 27 December. On 28 December the Owner connected GitHub, OpenRouter and Deepgram. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix, by labels, or to every Sprite.
+
+Checked from a Sprite on 28 December (ticket 04): all three connectors were open to every Sprite (`allow_all: true`), so the cage could reach GitHub. The prefix `canary-` would not fix that, because the cage's name starts with it too. GitHub and Deepgram need to be limited to a label only the perch carries (`perch`); the prefix suits OpenRouter, which both Sprites use. This is waiting for the Owner. The OpenRouter key's limit was $5 a month, resetting on 1 January, with nothing used.
 
 ### The coding agents
 
@@ -506,11 +508,11 @@ canary/
 
 ## What must be proven first
 
-None of these has been tested. Any one failing changes the design, so they come before any real building.
+None of these has been proven unless its entry says so. Any one failing changes the design, so they come before any real building.
 
 1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one.
 2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling.
-3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub.
+3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **Not proven, 28 December 2026**: a new Sprite named `canary-t04-cage` got 200 from GitHub, because the connector was open to every Sprite. Waiting for the Owner to limit it to the label `perch`; label access itself is untested. Items 1, 4 and 5 wait for this, since no agent should run unattended beside a GitHub connector that can write; item 11 is in the same ticket and waits with them.
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable.
 5. **Tokens and cost can be read** from the agent's output.
 6. **Repository contents through the GitHub connector**, given the redirect to another host.
@@ -518,7 +520,7 @@ None of these has been tested. Any one failing changes the design, so they come 
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install.
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
-11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door.
+11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. Not tested yet; on 28 December 2026 OpenRouter's endpoint list showed StepFun (`stepfun/fp8`) serving both snapshots, matching the arms table.
 
 ## Build plan
 
@@ -586,7 +588,7 @@ The demo needs the Owner's own public repositories, so every transcript and diff
 
 That is thin for ten proven tasks from one repository. Start with `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
 
-**Arms and money.** Our own Canary has about $3 of OpenRouter credit for the build and the demo together, on a key capped at that. So it watches a small, cheap model and never a frontier one. Prices are per million tokens, input then output, read from OpenRouter on 28 December 2026:
+**Arms and money.** Our own Canary has about $3 of OpenRouter credit for the build and the demo together, on a key meant to be capped at that (its limit read $5 a month on 28 December). So it watches a small, cheap model and never a frontier one. Prices are per million tokens, input then output, read from OpenRouter on 28 December 2026:
 
 | Arm | Model | Pinned upstream | Price | What it answers |
 |---|---|---|---|---|
@@ -626,7 +628,7 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 - **OpenRouter is the default door.** Fly's dashboard has its own OpenRouter connector, which an earlier search of the catalogue missed. Every arm, Canary's own agent and Try a model go through it. The Custom API connector route is dropped. A provider's own connector remains as an optional direct door.
 - **Pinning is proven earlier.** Every arm now depends on naming one upstream with fallbacks off, so that proof moved from ticket 20 to ticket 04 (item 11 under "What must be proven first").
 - **A new fallback order.** If Claude Code won't run through OpenRouter, Codex is tried before the Bare arm.
-- **Connectors reach Sprites by name prefix.** Each connector is given the prefix `canary-`; with no prefix and no labels it reaches no Sprite.
+- **Connectors reach Sprites by name prefix.** Each connector is given the prefix `canary-`; with no prefix and no labels it reaches no Sprite. Corrected later that day: see [Models and billing](#models-and-billing) for why GitHub and Deepgram need a label instead.
 - **Our own Canary watches cheap models only.** About $3 of OpenRouter credit covers the build and the demo. Its three arms, their pinned upstreams, the prices and the $0.40 nightly budget are under "What our own Canary watches".
 - **One model id, many prices.** The same model was listed from about 70 upstreams at prices up to 45 times apart, recorded under "What it costs".
 - **Tickets changed to match**: 01 (OpenRouter, the prefix, a key capped at $3), 04 (OpenRouter, pinning, the model to use), 06 (uses the Current arm and records the measured cost), 10 (every arm, not two), 15 (Connect names OpenRouter), 17 (the weaker model is a setting), 20 (no longer carries the router proof).
