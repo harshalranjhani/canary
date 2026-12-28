@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, the Owner can start one and change its budget and time, and a new Owner is taken through setup to a first comparison. The model can be made worse on purpose, to watch the canary go Quiet; no real weaker model has been tried yet. The page can be made public, and shows only outcomes for a private repository.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, a Night runs on a schedule, the Owner can start one and change its budget and time, and a new Owner is taken through setup to a first comparison. The model can be made worse on purpose, to watch the canary go Quiet, and any model the Owner's connectors offer can be tried on the Tasks at once. The page can be made public, and shows only outcomes for a private repository.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -550,6 +550,31 @@ How it was built (ticket 13, 28 December 2026):
 
 An Owner control: pick any model the Owner's connectors offer, and Canary runs it on the proven tasks straight away, on the same checkpoint as everything else. The squares fill in live, as in the drill, and the model joins the Compared table. It answers "should I switch?" without waiting for a night. The cost is shown before it runs and counts against the budget.
 
+How it was built (ticket 20, 28 December 2026):
+
+- **It is at `/models` on the Owner service.** The Owner picks a model, sees what it would cost through each upstream, and presses "Try it". Nothing is kept or spent before that.
+- **What is offered** is every model on OpenRouter's list that can use tools and that the connector can serve in Anthropic's format: 310 of 491 that day. Aliases (`~…-latest`) and OpenRouter's own routers are left out, because they choose another model as they please.
+- **A model is asked for by its dated id**, such as `qwen/qwen4-35b-a3b-20261203`. OpenRouter answers with the undated id either way (seen with three models), so if an undated name moved to a new snapshot, no answer would show it.
+- **The upstream proposed** is the cheapest that says it serves the model at 8 bits or more, at its usual speed. Failing that, the cheapest that doesn't say; failing that, the cheapest. The Owner can pick any other that is up and can serve an agent. An upstream whose name also covers another of the same provider's at a different precision is left out, since no answer says which of the two it came from.
+- **The cost** is a guess from the tokens the first watched arm's runs took, at that upstream's prices. It can be well out: Qwen was put at $0.0005 and cost $0.0024.
+- **A try is a night of its own**, with one arm and a limit: what is left of today's budget after the day's runs, drills and tries. Tasks that don't fit are left out, and it stops before a run that would go over. As with drills, it doesn't work the other way: a night later that day still has its whole budget.
+- **A tried model isn't watched.** Nights leave it out, the canary's verdict, the Song and the drill take no notice of it, and it doesn't change whose turn a task is. It stays in the evidence and the Compared table, and trying it again adds to its own runs, which are its baseline after seven days.
+- **When something else answers**, the run is "ours", and the page says under that agent what answered in place of what, and on which day. That goes for the watched arms too.
+- **The direct door is Anthropic's connector only.** Claude Code speaks Anthropic's API, so a model behind OpenAI's or Google's own connector can't be tried. Anthropic's list has no prices and its answers no cost, so both come from the prices OpenRouter lists for Anthropic itself, and a model that OpenRouter doesn't list isn't offered. OpenRouter must be connected as well, for those prices and for Canary's own agent. **Not tried for real**: no Anthropic connector is connected on this account.
+- **Tried on two real Sprites** (since destroyed), on the hand-written task in `tasks/durations-with-days`, one run each:
+
+| Model | Upstream | Outcome | Time | Cost |
+|---|---|---|---|---|
+| `deepseek-v4.1-flash-1214` (Current) | StepFun, 8-bit | passed | 10.5 s | $0.00083 |
+| `deepseek-v4.1-flash-1017` (Previous) | StepFun, 8-bit | passed | 11.1 s | $0.00090 |
+| `deepseek-v4.1-flash-1214` (Cheapest) | PrimaLabs, 4-bit | passed | 10.4 s | $0.00133 |
+| `qwen4-35b-a3b-20261203` | Io Net, 8-bit | passed | 33.4 s | $0.00238 |
+| `inkling-2-mini-20261120` | PrimeIntellect, 4-bit | passed | 18.6 s | $0.00702 |
+| `llama-3.1-8b-instruct` | CoreWeave, 16-bit | gave up | 5.9 s | $0.01100 |
+| `mistral-nemo` | Chutes, 8-bit | gave up | 19.0 s | $0.00048 |
+
+One run each says that these work through Claude Code, not which is better. Everything real in ticket 20, the drill below included, took the key from $4.9935 left to $4.9686.
+
 ### The Owner's controls
 
 Shown only to the Owner, on the Owner service's own copy of the page: run now, try a model, add a repository, change the budget, make the page public (shown as a command to copy, since the perch holds no right to do it), and whether Visitors may run the drill. The setup screen is described under [Setup](#setup) and is built from the same parts.
@@ -585,7 +610,7 @@ How it was built (ticket 17, 28 December 2026):
 - **A drill has its own address**, `/drills/<id>`, laid out like the first screen: the canary, one sentence, the band with the rate after each run, and the three squares. The page itself goes on showing the real verdict meanwhile. Pressing the button during a drill leads to the one under way.
 - **The tasks** are the quickest of those the real model usually passes, repeated when there are fewer than three. The agent gets twice the time the real model usually takes on that task, and at least 30 s. So a drill on slow tasks is slow too: keep two or three small tasks among those watched. The button appears once there are runs to hold a drill against.
 - **Quiet here means the rate is under the band**, more than 10 points below the baseline, or below the arm's pass rate so far while no baseline is in. Three runs are too few for the statistical test, and the drill says that it isn't a verdict.
-- **The weaker model** is chosen by the Owner from a short list of small models in [src/perch/arms.ts](src/perch/arms.ts), each with its pinned upstream, so it can't be a frontier model. The first is `meta-llama/llama-3.1-8b-instruct` through Groq. Models, upstreams and prices ($0.02 to $0.05 per million tokens in) were read from OpenRouter's public list on 28 December. **None has been called yet**: whether Claude Code works with each, whether the upstream answers with the name expected (if not, every square is "ours"), and whether it fails the tasks have to be seen with a real drill.
+- **The weaker model** is chosen by the Owner from a short list of small models in [src/perch/arms.ts](src/perch/arms.ts), each with its pinned upstream, so it can't be a frontier model. The first is `mistralai/mistral-nemo` through Io Net. Models, upstreams and prices ($0.02 to $0.05 per million tokens in) were read from OpenRouter's public list on 28 December. **The first was drilled for real** on 28 December (ticket 20): three runs, all failed after one turn with nothing changed, the first square after 11.3 s, Quiet, all three in 31.7 s and for $0.00104. Through other upstreams, Llama 3.1 8B failed the same task too, and Qwen4 35B and Inkling 2 Mini passed it, so those two make a poor drill on a task this small.
 - **Visitors** may press the button only once the Owner allows it (off at first), five times a day. They also need room in the day's budget: what the day's runs and drills cost, and $0.03 for the next drill, must fit in the nightly budget. A night doesn't make room for drills made earlier that day, so in the worst case a day costs the budget twice over. The Owner's own drills are never limited.
 - **The replay** is the last drill that made the canary go quiet, or the last finished one if none did, at the speed it went. It says that it is a replay, of which day, and why. Visitors also get it while the cage is busy or OpenRouter can't be reached. Until a drill has finished there is none, and the page says so; so run one before making the page public.
 - Tried on two real Sprites (since destroyed), with a script that works for 6 s standing in for the coding agent, so no model was called: the first square was "still going" at once and filled in after 12.9 s, when the canary went quiet; all three took 38 s.
@@ -612,7 +637,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `repos` | Repository, how to install it, how to test it, the cage checkpoint |
 | `tasks` | Commit, parent, request (original and tidied), test command, checkpoint |
 | `proofs` | Per task made from a commit: state, what was found, what the tests printed, and the task's files once proven |
-| `arms` | Agent, version, model, door, pinned upstream if the door is a router, settings, kind (frozen, latest, bare) |
+| `arms` | Agent, version, model, door, pinned upstream if the door is a router, the id it answers with, settings, kind (frozen, latest, bare), whether the Owner only tried it |
 | `nights` | When, budget, which runs were planned, whether it finished |
 | `songs` | Per night: the words it says, and the audio |
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
@@ -971,10 +996,10 @@ That is thin for ten proven tasks from one repository. The first plan was `alfre
 - Current and Previous share one upstream at one quantization, so the only difference between them is the snapshot.
 - Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
 - Canary's own agent uses the Current arm's model and upstream.
-- Cheapest is asked for as `primalabs/mxfp4`, read from OpenRouter's public list of endpoints on 28 December; no request has been made to it yet. It may not be cheaper in practice: it charges $0.018 per million for input from the cache, where StepFun charges $0.0015, and most of a run's input comes from the cache. On ticket 06's measured runs the two come to about the same.
+- Cheapest is asked for as `primalabs/mxfp4`, read from OpenRouter's public list of endpoints on 28 December; first called on 28 December (ticket 20), when it answered as PrimaLabs and passed. It may not be cheaper in practice: it charges $0.018 per million for input from the cache, where StepFun charges $0.0015, and most of a run's input comes from the cache. On ticket 06's measured runs the two come to about the same.
 - The nightly budget is $0.40, with tasks rotated to fit.
 - **What a run costs, measured** on 28 December 2026 (ticket 06) with the Current arm, on the hand-written task in `tasks/durations-with-days`: two runs, both passed, took 10 and 11 turns, 85,306 and 104,455 input tokens (66,560 and 85,248 of them from the cache), 1,258 and 1,355 output tokens, 10.8 and 11.4 s, and cost **$0.00186 and $0.00196**. The key's own usage rose by the same $0.0038. That is a very small repository with a one-file fix, so expect a real task to cost more. Most of the input is the conversation being sent again each turn, and most of that came from the cache. At this size $0.40 pays for about 200 runs; the budget should be checked again once tasks from a real repository have run (ticket 10).
-- The drill's weaker model is a setting. Ours is chosen after the first real runs: the cheapest small model that fails the drill tasks, found with Try a model.
+- The drill's weaker model is a setting. Ours is `mistralai/mistral-nemo` through Io Net, the cheapest that failed when tried (ticket 20). Check it again once the drill's tasks come from a real repository.
 - Nothing here says which cheap model is best. Price is on OpenRouter's list; quality on this code is what the Compared table measures, and Try a model can add another cheap candidate (for example `qwen/qwen4-35b-a3b` or `thinkingmachines/inkling-2-mini`, both near $0.02 input) for a few cents.
 - If StepFun can't be pinned or stops serving either snapshot, pick another upstream that serves both at the same quantization (DeepInfra and Pearl Research did on 28 December) and record the change.
 

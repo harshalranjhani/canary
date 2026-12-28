@@ -10,7 +10,7 @@ const TASKS = [GREET, WAVE, BOW, NOD];
 
 /** A Run of the weaker model's, answered by the upstream it is pinned to. */
 const weaker = (passed: boolean, cost = 0.002): Script => ({
-  agent: { outputs: { stream: stream([{ provider: "Groq", in: 100, out: 10, cost }]), diff: DIFF, exit: "0", seconds: "6.2" } },
+  agent: { outputs: { stream: stream([{ provider: "Io Net", in: 100, out: 10, cost }]), diff: DIFF, exit: "0", seconds: "6.2" } },
   check: { outputs: { "target-exit": passed ? "0" : "1", "before-exit": "0" } },
 });
 
@@ -29,8 +29,8 @@ test("the Owner makes the model worse: three quick Runs of a weaker model, and t
 
   expect(cage.log).toEqual(Array(3).fill(["restore built", "agent", "check"]).flat());
   const asked = cage.jobs.map(({ env }) => env).filter((env) => env.ANTHROPIC_MODEL);
-  expect(asked.map((env) => env.ANTHROPIC_MODEL)).toEqual(Array(3).fill("meta-llama/llama-3.1-8b-instruct"));
-  expect(asked.map((env) => env.CLAUDE_CODE_EXTRA_BODY)).toEqual(Array(3).fill('{"provider":{"only":["groq"],"allow_fallbacks":false}}'));
+  expect(asked.map((env) => env.ANTHROPIC_MODEL)).toEqual(Array(3).fill("mistralai/mistral-nemo"));
+  expect(asked.map((env) => env.CLAUDE_CODE_EXTRA_BODY)).toEqual(Array(3).fill('{"provider":{"only":["io-net/fp8"],"allow_fallbacks":false}}'));
 });
 
 test("a drill's squares fill in one at a time, and the canary goes Quiet once the rate is out of the band", async () => {
@@ -90,7 +90,7 @@ test("a drill's Runs can be opened, and enter no grid, figure or verdict", async
 
   const { hrefs } = await browser.watch((await browser.pressDrill("owner")).address);
   const { text } = await browser.open(hrefs[0]!);
-  expect(text).toContain("llama-3.1-8b-instruct · via OpenRouter (Groq)");
+  expect(text).toContain("mistral-nemo · via OpenRouter (Io Net)");
   expect(text).toContain("Part of a drill");
 });
 
@@ -143,19 +143,19 @@ test("only one drill runs at a time: a second press watches the first, and a Nig
 test("the Owner chooses the weaker model from small ones only, and the choice outlasts a restart", async () => {
   const records = tempRecords();
   const { browser, cage, perch } = perchWith({ records });
-  expect(await browser.drillSettings()).toEqual({ model: "meta-llama/llama-3.1-8b-instruct", visitors: "no" });
+  expect(await browser.drillSettings()).toEqual({ model: "mistralai/mistral-nemo", visitors: "no" });
   expect((await browser.press("/drill-settings", { model: "anthropic/claude-opus-5.6" })).status).toBe(400);
-  expect((await browser.press("/drill-settings", { model: "mistralai/mistral-nemo" })).status).toBe(200);
+  expect((await browser.press("/drill-settings", { model: "meta-llama/llama-3.1-8b-instruct" })).status).toBe(200);
   await browser.runOn("2026-12-28");
   await browser.drillOver((await browser.pressDrill("owner")).address);
   const { env } = cage.jobs.findLast(({ env }) => env.ANTHROPIC_MODEL)!;
   expect(env).toMatchObject({
-    ANTHROPIC_MODEL: "mistralai/mistral-nemo",
-    CLAUDE_CODE_EXTRA_BODY: '{"provider":{"only":["io-net/fp8"],"allow_fallbacks":false}}',
+    ANTHROPIC_MODEL: "meta-llama/llama-3.1-8b-instruct",
+    CLAUDE_CODE_EXTRA_BODY: '{"provider":{"only":["groq"],"allow_fallbacks":false}}',
   });
   await perch.stop();
   const again = perchWith({ records });
-  expect(await again.browser.drillSettings()).toEqual({ model: "mistralai/mistral-nemo", visitors: "no" });
+  expect(await again.browser.drillSettings()).toEqual({ model: "meta-llama/llama-3.1-8b-instruct", visitors: "no" });
 });
 
 test("a Visitor can't make the model worse unless the Owner allows it", async () => {

@@ -41,13 +41,9 @@ export function drillBaseline(arm: Arm, { baselines }: Verdict, runs: Run[]): Dr
 }
 
 /** Why a Visitor can't have a live drill now, if that is so. */
-export function visitorsLimit(today: { runs: Run[]; drills: Drill[]; drillRuns: DrillRun[] }, next: Arm, arms: Arm[], budget: number) {
-  if (today.drills.filter((drill) => drill.askedBy === "Visitor").length >= VISITORS_DRILLS_A_DAY) return "limit";
-  // A Run lost to Canary's own trouble may have spent money that nobody saw.
-  const onRuns = today.runs.map((run) => run.cost || (arms.find(({ id }) => id === run.arm)?.guessedCost ?? 0));
-  const onDrills = today.drillRuns.map((run) => run.cost || next.guessedCost);
-  const spent = [...onRuns, ...onDrills].reduce((sum, cost) => sum + cost, 0);
-  return spent + RUNS * next.guessedCost > budget ? "budget" : null;
+export function visitorsLimit(drillsToday: Drill[], next: Arm, left: number) {
+  if (drillsToday.filter((drill) => drill.askedBy === "Visitor").length >= VISITORS_DRILLS_A_DAY) return "limit";
+  return RUNS * next.guessedCost > left ? "budget" : null;
 }
 
 /** What the canary does in a drill. Three Runs are far too few for a real verdict, so leaving the band is enough here. */

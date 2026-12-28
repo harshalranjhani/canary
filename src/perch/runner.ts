@@ -1,5 +1,5 @@
 import { readAgentStream, type AgentStream, type Numbers } from "./agent-stream.ts";
-import type { Arm } from "./arms.ts";
+import { expected, type Arm } from "./arms.ts";
 import type { Cage, Job, JobResult } from "./cage.ts";
 import { readCause, type Cause } from "./cause.ts";
 import { cageScript, TESTS_SECONDS, type Kit } from "./kit.ts";
@@ -67,7 +67,7 @@ export async function attempt(run: RunPlan): Promise<Finished> {
     await cage.restore(run.checkpoint);
 
     const { outputs } = await doJob(run, await agentJob(run));
-    const said = readAgentStream(outputs.stream ?? "");
+    const said = readAgentStream(outputs.stream ?? "", arm.prices);
     finished.numbers = said.numbers;
     finished.transcript = said.transcript;
     finished.seconds = outputs.seconds ? Number(outputs.seconds) : null;
@@ -98,8 +98,8 @@ function checkWhoAnswered({ numbers, version, doorError }: AgentStream, arm: Arm
   if (numbers.models.length === 0) throw new Error(`The agent never reached the model. ${howItEnded(outputs)}`);
   if (version !== arm.version) throw new Error(`${arm.agent} ${version} ran; the page says ${arm.version}.`);
   for (const [answered, wanted] of [
-    [numbers.upstreams, arm.upstream.name],
-    [numbers.models, arm.model],
+    [numbers.upstreams, expected(arm).upstream],
+    [numbers.models, expected(arm).model],
   ] as const) {
     if (answered.some((name) => name !== wanted))
       throw new Error(`${answered.join(", ")} answered; only ${wanted} should have.`);
@@ -140,7 +140,8 @@ async function agentJob({ name, task, kit, arm, baseUrl }: RunPlan): Promise<Job
       ANTHROPIC_DEFAULT_SONNET_MODEL: arm.model,
       ANTHROPIC_DEFAULT_HAIKU_MODEL: arm.model,
       CLAUDE_CODE_SUBAGENT_MODEL: arm.model,
-      CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ provider: { only: [arm.upstream.pin], allow_fallbacks: false } }),
+      // Only a router knows of upstreams; a provider's own API would refuse to be told of them.
+      ...(arm.upstream && { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ provider: { only: [arm.upstream.pin], allow_fallbacks: false } }) }),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens),
       CLAUDE_CODE_MAX_RETRIES: "1",

@@ -187,7 +187,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 | repos | Repository, how to install it, how to test it, the Cage checkpoint, whether it is private |
 | tasks | Commit, parent, request (original and tidied), test command, checkpoint |
 | proofs | Per Task made from a commit: state, what was found, what the tests printed, and the Task's files once proven |
-| arms | Agent, version, model, Door, pinned upstream if the Door is a router, settings, kind |
+| arms | Agent, version, model, Door, pinned upstream if the Door is a router, the id it answers with, settings, kind, whether the Owner only tried it |
 | nights | When, budget, which Runs were planned, whether it finished |
 | songs | Per Night: the words it says, and the audio |
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |

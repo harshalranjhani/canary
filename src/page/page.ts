@@ -11,7 +11,7 @@ import { canary } from "./canary.ts";
 import { compared, evidence, type Findings } from "./evidence.ts";
 import { howItWorks } from "./how-it-works.ts";
 import { html, type Html } from "./html.ts";
-import { dollars, duration, ending, look, when } from "./wording.ts";
+import { dollars, duration, ending, look, when, whoAnswered } from "./wording.ts";
 
 export function shell(title: string, body: Html) {
   return html`<!doctype html>
@@ -46,6 +46,8 @@ type Shown = Findings & {
   song: Night["id"] | null;
   /** Whether whoever is looking may make the model worse, and there are Runs to hold that against. */
   mayDrill: boolean;
+  /** The Arms the Owner tried, which are shown beside the watched ones. */
+  tried: Arm[];
   repositories: Repository[];
   proofs: Proof[];
   /** Null on the page a Visitor sees. */
@@ -61,8 +63,9 @@ export type PlatformSeen = { schedule: ScheduleSeen; sharing: Sharing | "unreada
 type OwnersOwn = PlatformSeen & { setup: Setup | null; drill: DrillSettings };
 
 /** The page. The Owner's copy also has the controls. */
-export function page({ owner, song, mayDrill, ...shown }: Shown) {
-  const { verdict } = shown;
+export function page({ owner, song, mayDrill, tried, ...watched }: Shown) {
+  const { verdict } = watched;
+  const shown = { ...watched, arms: [...watched.arms, ...tried] };
   return shell(
     "Canary",
     html`<header id="first">
@@ -108,6 +111,8 @@ function yourControls({ schedule, sharing, drill }: OwnersOwn, { nightlyBudget, 
 <h2>Your controls</h2>
 <form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes, unless these runs last more than two hours past its time."}</p>
 <button>Run now</button></form>
+<form action="/models"><p>See how another model does on your tasks, straight away. You see the cost first.</p>
+<button>Choose a model</button></form>
 <form method="post" action="/budget"><p>The most a night may spend. A change counts from the next night.</p>
 <div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${nightlyBudget.toFixed(2)}" required></label> <button>Save</button></div></form>
 ${runTime(schedule)}
@@ -304,7 +309,7 @@ function numbers(run: AnyRun) {
 <div><dt>Tokens</dt> <dd>${count(run.tokensIn)} in, ${count(run.tokensCached)} from cache, ${count(run.tokensOut)} out</dd></div>
 <div><dt>Time</dt> <dd>${run.seconds === null ? "not reported" : duration(run.seconds)}</dd></div>
 <div><dt>Cost</dt> <dd>${dollars(run.cost ?? 0)}</dd></div>
-<div><dt>Answered by</dt> <dd>${run.model ? html`${run.model} from ${run.upstream}` : "nothing"}</dd></div>
+<div><dt>Answered by</dt> <dd>${run.model ? whoAnswered(run) : "nothing"}</dd></div>
 </dl>`;
 }
 

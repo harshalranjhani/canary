@@ -31,7 +31,7 @@ function turns(all: number, tonight: number) {
 }
 
 export function howItWorks({ tasks, arms, verdict: { nightsToConfirm }, nightlyBudget, tasksTonight }: Plan) {
-  const doors = [...new Set(arms.map((arm) => `${arm.door}, pinned to ${arm.upstream.name}`))];
+  const doors = [...new Set(arms.map((arm) => (arm.upstream ? `${arm.door}, pinned to ${arm.upstream.name}` : `${arm.door}'s own API`)))];
   const byHand = tasks.filter((task) => !("repository" in task || "withheld" in task)).length;
   const fromWhere =
     byHand === 0 ? "" : byHand === tasks.length ? " The tasks here were written by hand." : ` ${byHand} of the ${tasks.length} tasks here were written by hand; the rest come from a repository's history.`;

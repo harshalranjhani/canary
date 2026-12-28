@@ -1,3 +1,5 @@
+import { costOf, NOT_REPORTED, type Prices } from "./arms.ts";
+
 export type Numbers = {
   turns: number | null;
   tokensIn: number;
@@ -23,8 +25,8 @@ export type AgentStream = {
   outOfTurns: boolean;
 };
 
-/** Reads Claude Code's stream-json output (spec.md, items 1, 3, 4, 5 and 11). */
-export function readAgentStream(text: string): AgentStream {
+/** Reads Claude Code's stream-json output (spec.md, items 1, 3, 4, 5 and 11). The prices are for a Door that doesn't say what an answer cost. */
+export function readAgentStream(text: string, prices?: Prices): AgentStream {
   const models = new Set<string>();
   const upstreams = new Set<string>();
   const numbers = { turns: null as number | null, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0 };
@@ -53,15 +55,22 @@ export function readAgentStream(text: string): AgentStream {
     }
     const { event } = line;
     if (event.type === "message_start") {
-      models.add(event.message.model ?? "not reported");
-      upstreams.add(event.message.provider ?? "not reported");
+      models.add(event.message.model ?? NOT_REPORTED);
+      upstreams.add(event.message.provider ?? NOT_REPORTED);
     }
     if (event.type === "message_delta") {
       stopReason = event.delta?.stop_reason ?? null;
-      numbers.tokensIn += event.usage?.input_tokens ?? 0;
-      numbers.tokensCached += event.usage?.cache_read_input_tokens ?? 0;
-      numbers.tokensOut += event.usage?.output_tokens ?? 0;
-      numbers.cost += event.usage?.cost ?? 0;
+      const usage = event.usage ?? {};
+      const tokens = {
+        fresh: usage.input_tokens ?? 0,
+        cached: usage.cache_read_input_tokens ?? 0,
+        written: usage.cache_creation_input_tokens ?? 0,
+        out: usage.output_tokens ?? 0,
+      };
+      numbers.tokensIn += tokens.fresh + tokens.written;
+      numbers.tokensCached += tokens.cached;
+      numbers.tokensOut += tokens.out;
+      numbers.cost += usage.cost ?? (prices ? costOf(tokens, prices, tokens.fresh + tokens.cached + tokens.written) : 0);
     }
   }
   return {

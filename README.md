@@ -24,4 +24,6 @@ The page shows whether the canary is Singing, Quiet or Asleep, with one sentence
 
 The page is private until the Owner makes it public, with a command their controls show. Visitors then see everything of a public repository, and only the outcomes of a private one.
 
+The Owner can also try any model their connectors offer: Canary shows the cost, has the model attempt the Tasks at once through one pinned upstream, and puts it beside the others.
+
 Run the tests with `bun test`. There is nothing to install.

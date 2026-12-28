@@ -65,8 +65,10 @@ export class FakeCage implements Cage {
     const { agent, check } = this.now;
     if (!name.endsWith("agent")) return { exit: 0, outputs: {}, ...check };
     const outputs = { ...agent?.outputs };
-    // Whichever model was asked for is the one that answers, unless the script names another.
-    const asked = this.jobs.at(-1)!.env.ANTHROPIC_MODEL!;
+    // Whichever model was asked for is the one that answers, unless the script names another. OpenRouter
+    // leaves the snapshot's date out of the name it answers with, and a provider's own API doesn't.
+    const model = this.jobs.at(-1)!.env.ANTHROPIC_MODEL!;
+    const asked = model.includes("/") ? model.replace(/-\d{8}$/, "") : model;
     if (outputs.stream) outputs.stream = outputs.stream.replaceAll(`"${MODEL}"`, `"${asked}"`);
     return { exit: 0, ...agent, outputs };
   }
@@ -74,7 +76,10 @@ export class FakeCage implements Cage {
 
 const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
-type Response = { provider?: string; model?: string; in?: number; cached?: number; out?: number; cost?: number; stop?: string };
+/** `provider` and `cost` are null where the Door reports none, as a provider's own API doesn't. */
+type Response = { provider?: string | null; model?: string; in?: number; cached?: number; written?: number; out?: number; cost?: number | null; stop?: string };
+/** JSON leaves out what is undefined. */
+const reported = <T>(value: T | null | undefined, usual: T) => (value === null ? undefined : (value ?? usual));
 
 /** Claude Code's stream, in the shape ticket 04 recorded from the real one. */
 export function stream(responses: Response[], ending: object = {}): string {
@@ -84,7 +89,7 @@ export function stream(responses: Response[], ending: object = {}): string {
       type: "stream_event",
       event: {
         type: "message_start",
-        message: { model: r.model ?? MODEL, provider: r.provider ?? "StepFun" },
+        message: { model: r.model ?? MODEL, provider: reported(r.provider, "StepFun") },
       },
     });
     lines.push({
@@ -95,8 +100,9 @@ export function stream(responses: Response[], ending: object = {}): string {
         usage: {
           input_tokens: r.in ?? 0,
           cache_read_input_tokens: r.cached ?? 0,
+          cache_creation_input_tokens: r.written,
           output_tokens: r.out ?? 0,
-          cost: r.cost ?? 0,
+          cost: reported(r.cost, 0),
         },
       },
     });

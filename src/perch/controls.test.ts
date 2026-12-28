@@ -99,12 +99,13 @@ test("an update can ask what it would interrupt, and only on the Owner service",
 });
 
 test("a Visitor sees none of the controls, and the page service refuses every one of the Owner's actions", async () => {
-  const { browser, cage, perch, setup } = perchWith({ repository: GREETER });
+  const { browser, cage, perch, setup, trying } = perchWith({ repository: GREETER });
   const owners = await browser.home("owner");
   await setup.open("/setup?step=repository");
-  const seen = [owners, (await browser.askForCandidates(GREETER.name)).html, setup.html];
+  await trying.open("/models?model=OpenRouter:qwen/qwen4-35b-a3b-20261203");
+  const seen = [owners, (await browser.askForCandidates(GREETER.name)).html, setup.html, trying.html];
   const actions = [...new Set(["/nights", "/drill", ...seen.flatMap((html) => [...html.matchAll(/<form[^>]* action="([^"]+)"/g)].map(([, action]) => action!))])];
-  expect(actions.toSorted()).toEqual(["/budget", "/candidates", "/drill", "/drill-settings", "/nights", "/repositories", "/run-time", "/runs", "/setup", "/tasks"]);
+  expect(actions.toSorted()).toEqual(["/budget", "/candidates", "/drill", "/drill-settings", "/models", "/nights", "/repositories", "/run-time", "/runs", "/setup", "/tasks", "/tries"]);
 
   const body = "budget=0.01&time=05%3A00&repository=owner%2Fgreeter";
   const headers = { "content-type": "application/x-www-form-urlencoded", host: new URL(perch.owner).host };
@@ -128,7 +129,7 @@ test("the Owner's actions are refused when another site's page asks for them", a
     { origin: "null" },
   ];
   for (const headers of elsewhere)
-    for (const action of ["/runs", "/nights", "/drill", "/drill-settings", "/budget", "/run-time", "/tasks", "/repositories", "/setup"])
+    for (const action of ["/runs", "/nights", "/drill", "/drill-settings", "/budget", "/run-time", "/tasks", "/repositories", "/setup", "/tries"])
       expect((await fetch(new URL(action, perch.owner), { method: "POST", headers, body: new URLSearchParams({ budget: "1" }) })).status).toBe(403);
   expect(await browser.squares()).toEqual([]);
   expect(await browser.budget()).toBe("5.00");

@@ -9,6 +9,7 @@ import type { NightSchedule, Schedule } from "../schedule.ts";
 import type { PageSharing } from "../sharing.ts";
 import type { WrittenTask } from "../tasks.ts";
 import { FakeCage, passing, type Script } from "./fake-cage.ts";
+import { ANTHROPIC_MODELS, OPENROUTER_MODELS, OPENROUTER_UPSTREAMS } from "./models.ts";
 import { fakeGitHub, type Repository } from "./repository.ts";
 
 export const GREET: WrittenTask = {
@@ -45,6 +46,8 @@ type Proposals = { answers: object[]; upstream?: string; asked: string[] };
 /** What the Owner has connected in their dashboard. A test can change it while the Perch runs. */
 type Connectors = {
   openrouter: boolean;
+  /** A model provider's own connector. "failing" when it is connected and refuses to list its models. */
+  anthropic: boolean | "failing";
   github: "connected" | "missing" | "restricted";
   /** "failing" when it is connected and answers with an error. */
   deepgram: "connected" | "missing" | "failing";
@@ -59,6 +62,18 @@ function fakeGateway(connectors: Connectors, proposals: Proposals, repository?: 
     async fetch(request) {
       const { pathname, searchParams, origin } = new URL(request.url);
       if (pathname.startsWith("/github/") && hub) return hub.answer(pathname.slice("/github".length), searchParams);
+      if (pathname === "/openrouter/v1/models") {
+        // Asked the way Anthropic's API is, it lists its models the way that does, which leaves out the prices.
+        const asAnthropic = request.headers.has("anthropic-version");
+        return Response.json({ data: asAnthropic ? OPENROUTER_MODELS.map(({ id }) => ({ type: "model", id })) : OPENROUTER_MODELS });
+      }
+      const listed = pathname.match(/^\/openrouter\/v1\/models\/(.+)\/endpoints$/)?.[1];
+      if (listed) return Response.json({ data: { id: listed, endpoints: OPENROUTER_UPSTREAMS[listed] ?? [] } });
+      if (pathname === "/anthropic/v1/models") {
+        if (connectors.anthropic === "failing") return Response.json({ type: "error" }, { status: 401 });
+        if (!request.headers.get("anthropic-version")) return Response.json({ type: "error" }, { status: 400 });
+        return Response.json({ data: ANTHROPIC_MODELS, has_more: false });
+      }
       if (pathname === "/openrouter/v1/messages") {
         const { model, provider, messages } = (await request.json()) as any;
         proposals.asked.push(messages[0].content);
@@ -72,8 +87,8 @@ function fakeGateway(connectors: Connectors, proposals: Proposals, repository?: 
         if (!searchParams.get("model")) return Response.json({ err_msg: "no voice" }, { status: 400 });
         return new Response(((await request.json()) as { text: string }).text, { headers: { "content-type": "audio/mpeg" } });
       }
-      const { openrouter, github, deepgram } = connectors;
-      const connected = [openrouter && "openrouter", github === "connected" && "github", deepgram !== "missing" && "deepgram"].filter((name) => name !== false);
+      const { openrouter, anthropic, github, deepgram } = connectors;
+      const connected = [openrouter && "openrouter", anthropic && "anthropic", github === "connected" && "github", deepgram !== "missing" && "deepgram"].filter((name) => name !== false);
       return Response.json({
         connections: connected.map((provider) => ({
           provider,
@@ -84,7 +99,7 @@ function fakeGateway(connectors: Connectors, proposals: Proposals, repository?: 
           github === "restricted"
             ? [{ provider: "github", manage_url: "https://fly.test/connectors/github", access_reason: "sprite is missing required labels: perch" }]
             : [],
-        available: ["openrouter", "github", "deepgram"].map((provider) => ({
+        available: ["openrouter", "anthropic", "github", "deepgram"].map((provider) => ({
           provider,
           setup_url: `https://fly.test/connectors/new?type=${provider}`,
         })),
@@ -132,6 +147,8 @@ export type Setup = {
   records?: string;
   /** Whether OpenRouter is connected. */
   connected?: boolean;
+  /** Whether Anthropic's own connector is. */
+  anthropic?: Connectors["anthropic"];
   /** The repository GitHub has. */
   repository?: Repository;
   github?: Connectors["github"];
@@ -153,6 +170,7 @@ export function perchWith({
   cage: other,
   records = tempRecords(),
   connected = true,
+  anthropic = false,
   repository,
   github = "connected",
   deepgram = "missing",
@@ -168,7 +186,7 @@ export function perchWith({
   /** When the Perch itself was checkpointed. */
   const checkpoints: string[] = [];
   const cage = new FakeCage(script);
-  const connectors: Connectors = { openrouter: connected, github, deepgram };
+  const connectors: Connectors = { openrouter: connected, anthropic, github, deepgram };
   const schedule = new FakeSchedule({ time: "02:30", timeZone });
   const sharing = new FakeSharing();
   const perch = startPerch({
@@ -189,7 +207,7 @@ export function perchWith({
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, schedule, sharing, asked, checkpoints, connectors, browser: new Browser(perch), setup: new SetupScreen(perch) };
+  return { cage, perch, schedule, sharing, asked, checkpoints, connectors, browser: new Browser(perch), setup: new OwnersScreen(perch), trying: new OwnersScreen(perch) };
 }
 
 const OURS = /<ol class="troubles">.*?<\/ol>/s;
@@ -346,7 +364,7 @@ class Browser {
 
   /** Asks, from the Owner's copy of the page, which commits of a repository would make good Tasks. */
   async askForCandidates(repository: string) {
-    const form = (await this.home("owner")).match(/<form action="([^"]+)"[^>]*>.*?<input name="([^"]+)"/s);
+    const form = (await this.home("owner")).match(/<form action="(\/candidates)"[^>]*>.*?<input name="([^"]+)"/s);
     if (!form) throw new Error("the Owner has nowhere to name a repository");
     const response = await fetch(new URL(`${form[1]}?${new URLSearchParams({ [form[2]!]: repository })}`, this.perch.owner));
     const html = await response.text();
@@ -441,8 +459,8 @@ class Browser {
 type Button = { text: string; name: string | null; value: string; method: string | null };
 type Form = { action: string; method: string; fields: URLSearchParams; buttons: Button[] };
 
-/** The setup screen in the Owner's browser, which keeps where it is and counts what is pressed. */
-class SetupScreen {
+/** Setup, or Try a model, in the Owner's browser, which keeps where it is and counts what is pressed. */
+class OwnersScreen {
   clicks = 0;
   status = 0;
   html = "";
@@ -470,6 +488,13 @@ class SetupScreen {
       ticked: / checked/.test(item),
       text: readable(item).trim(),
     }));
+  }
+
+  /** What there is to choose from, by the names in a list or beside the buttons. */
+  choices(name: string) {
+    const list = this.html.match(new RegExp(`<select name="${name}".*?</select>`, "s"))?.[0] ?? "";
+    const beside = this.html.matchAll(new RegExp(`<input type="radio" name="${name}"[^>]*>(.*?)</label>`, "gs"));
+    return [...list.matchAll(/<option[^>]*>(.*?)<\/option>/gs), ...beside].map(([, text]) => readable(text!).trim());
   }
 
   async open(path = "/setup") {
@@ -521,7 +546,7 @@ async function formsIn(page: string) {
     })
     .on("form input", {
       element(input) {
-        if (input.getAttribute("type") === "checkbox" && !input.hasAttribute("checked")) return;
+        if (["checkbox", "radio"].includes(input.getAttribute("type") ?? "") && !input.hasAttribute("checked")) return;
         forms.at(-1)!.fields.append(input.getAttribute("name")!, input.getAttribute("value") ?? "");
       },
     })

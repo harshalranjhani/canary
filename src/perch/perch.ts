@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { drillPage, WHY_REPLAYED, type WhyReplayed } from "../page/drill.ts";
 import { candidatesPage, notice, page, runPage, type PlatformSeen } from "../page/page.ts";
 import { setupPage, setupProgressPage, type SeenConnector } from "../page/setup.ts";
-import { WEAKER_MODELS, type Arm } from "./arms.ts";
+import { nameOffer, NOT_ENOUGH, tryPage } from "../page/try.ts";
+import { expected, WEAKER_MODELS, type Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
 import { BuildError, buildCage } from "./build.ts";
 import { findCandidates, type Search } from "./candidates.ts";
@@ -16,12 +17,14 @@ import { Records, type Drill, type Night, type Run, type Setup, type ToSetUp } f
 import { asVisitorsSee, type Readable } from "./outcomes.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
+import { DIRECT, readOffers, readWays, ROUTER, type Offer } from "./offers.ts";
 import { prove } from "./prover.ts";
 import { attempt, type JobPlan } from "./runner.ts";
 import type { PageSharing } from "./sharing.ts";
 import { sing, SONG_SECONDS, wordsOf } from "./song.ts";
 import { commitTaskId, packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
+import { planTries, triedIn, type Try } from "./tries.ts";
 import { isCounted, verdict } from "./verdict.ts";
 
 export type PerchOptions = {
@@ -94,6 +97,24 @@ export function startPerch(options: PerchOptions): Perch {
 
   const nightlyBudget = () => records.budget() ?? options.nightlyBudget;
 
+  /** The Arms every Night is for, and those the Owner tried by themselves. */
+  const watchedArms = () => records.arms().filter(({ tried }) => !tried);
+  const triedArms = () => records.arms().filter(({ tried }) => tried);
+
+  /** What is left of today's budget once every Run and drill of the day is paid for, in dollars. */
+  function leftToday() {
+    const date = today();
+    const arms = records.arms();
+    const drills = records.drills().filter((drill) => drill.date === date);
+    // A Run lost to Canary's own trouble may have spent money that nobody saw.
+    const onRuns = records.runs().flatMap((run) => (run.date === date ? [run.cost || arms.find(({ id }) => id === run.arm)!.guessedCost] : []));
+    const onDrills = records.drillRuns().flatMap((run) => {
+      const drill = drills.find(({ id }) => id === run.drill);
+      return drill ? [run.cost || drill.weaker.guessedCost] : [];
+    });
+    return [...onRuns, ...onDrills].reduce((left, cost) => left - cost, nightlyBudget());
+  }
+
   /** Where a connector is, or the answer that tells the Owner how to connect it. */
   async function connect(name: string) {
     const connector = await findConnector(options.bridge, name);
@@ -102,7 +123,7 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** The connectors some Arms and Canary's own agent are reached through. */
-  const doorNames = (arms = records.arms()) => [...new Set([...arms.map(({ door }) => door), OWN_AGENT.door])];
+  const doorNames = (arms = watchedArms()) => [...new Set([...arms.map(({ door }) => door), OWN_AGENT.door])];
 
   /** Where those are, and the first that isn't there. */
   async function findDoors(arms?: Arm[]) {
@@ -146,14 +167,14 @@ export function startPerch(options: PerchOptions): Perch {
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), askedBy === "Owner" ? 409 : 503);
 
-    const [arms, budget, date] = [records.arms(), nightlyBudget(), today()];
+    const [arms, budget, date] = [watchedArms(), nightlyBudget(), today()];
     const plan = planNight({ tasks, arms, runs: records.runs(), budget });
     const id = records.beginNight({ date, budget, plan });
     void carryOutNight({ id, date, budget, plan, tasks, arms, doors, missing: missing?.missing ?? null });
     return Response.redirect("/", 303);
   }
 
-  async function carryOutNight(night: NightPlan) {
+  async function carryOutNight(night: NightPlan, { sings } = { sings: true }) {
     let end: Pick<Night, "state" | "note">;
     try {
       await lookAtRepositories();
@@ -165,7 +186,7 @@ export function startPerch(options: PerchOptions): Perch {
     const trouble = (error: unknown) => console.error("Closing the Night:", error);
     await cage.stayAwake(CLOSING_SECONDS).catch(trouble);
     if (jobs.signal.aborted) return;
-    await makeSong({ ...night, ...end }).catch((error) => console.error("Making the Song:", error));
+    if (sings) await makeSong({ ...night, ...end }).catch((error) => console.error("Making the Song:", error));
     if (jobs.signal.aborted) return;
     records.endNight(night.id, end);
     await options.checkpointPerch().catch(trouble);
@@ -182,9 +203,12 @@ export function startPerch(options: PerchOptions): Perch {
 
   /** The Song of the last Night that ended, as long as it says what the page says now. */
   function songNow(shown: Readable, nights: Night[], found: ReturnType<typeof findings>) {
-    const night = nights.findLast(({ state }) => state !== "running");
+    const night = nights.findLast((night) => night.state !== "running" && !isTry(night));
     return night && shown.songWords(night.id) === wordsOf({ ...found, night }) ? night.id : null;
   }
+
+  /** Whether a Night was only to try a model. It has no Song, since the canary doesn't judge what it tried. */
+  const isTry = (night: Pick<Night, "plan">) => triedIn(night, records.arms()) !== undefined;
 
   /** Makes a Night's Runs one after another, and says why if it left any out. */
   async function makeRuns({ id, date, budget, plan, tasks, arms, doors }: NightPlan) {
@@ -202,7 +226,7 @@ export function startPerch(options: PerchOptions): Perch {
   /** Makes the model worse, or plays a recording of it when a Visitor asks and it can't be done live. */
   async function startDrill(askedBy: Drill["askedBy"]) {
     if (askedBy === "Visitor" && !records.visitorsMayDrill()) return html(notice("Only the Owner can make this model worse."), 403);
-    const real = records.arms()[0]!;
+    const real = watchedArms()[0]!;
     const weaker = weaken(real, records.weakerModel());
     const { doors, missing } = await findDoors([weaker]);
 
@@ -214,10 +238,7 @@ export function startPerch(options: PerchOptions): Perch {
     if (plan.length === 0) return html(notice("The model has to pass a task before a weaker one can do worse. Its first runs will show that."), 409);
     const busy = whatIsUnderWay();
     if (askedBy === "Visitor") {
-      const of = <T extends { date: string }>(things: T[]) => things.filter((thing) => thing.date === date);
-      const drills = of(records.drills());
-      const drillRuns = records.drillRuns().filter((run) => drills.some(({ id }) => id === run.drill));
-      const limit = visitorsLimit({ runs: of(runs), drills, drillRuns }, weaker, records.arms(), nightlyBudget());
+      const limit = visitorsLimit(records.drills().filter((drill) => drill.date === date), weaker, leftToday());
       const why = limit ?? (missing ? "connection" : busy ? "busy" : null);
       if (why) return replayDrill(why);
     }
@@ -261,11 +282,87 @@ export function startPerch(options: PerchOptions): Perch {
     await cage.stayAwake(CLOSING_SECONDS).catch((error) => console.error("Closing the drill:", error));
   }
 
+  /** The models the Owner's connectors offer, or the answer that says why there are none. */
+  async function seeOffers() {
+    // The router is needed for its prices too, and for Canary's own agent.
+    const router = await connect(ROUTER);
+    if (router instanceof Response) return router;
+    const direct = await findConnector(options.bridge, DIRECT);
+    try {
+      const read = await readOffers({ router: router.baseUrl, direct: "baseUrl" in direct ? direct.baseUrl : null });
+      return { router: router.baseUrl, ...read };
+    } catch (error) {
+      return cantRead(error);
+    }
+  }
+
+  const cantRead = (error: unknown) => html(notice(`The models couldn't be read: ${error instanceof Error ? error.message : error}`), 502);
+
+  const whatIsKnown = () => ({ like: watchedArms()[0]!, tasks: records.tasks(), runs: records.runs(), left: leftToday() });
+
+  /** What it would come to to try a model through each of its upstreams. */
+  async function seeTries(router: string, offer: Offer) {
+    const ways = await readWays(router, offer);
+    return planTries(offer, ways, whatIsKnown());
+  }
+
+  /** Where the Owner picks a model to try and sees what it costs. */
+  async function showModels(request: Request, server: Bun.Server<undefined>) {
+    server.timeout(request, 120);
+    const seen = await seeOffers();
+    if (seen instanceof Response) return seen;
+    const { router, offers, trouble } = seen;
+    const name = new URL(request.url).searchParams.get("model");
+    const offer = offers.find((one) => nameOffer(one) === name);
+    if (name !== null && !offer) return html(notice(NOT_OFFERED, TO_MODELS), 400);
+    try {
+      const chosen = offer ? { offer, tries: await seeTries(router, offer) } : null;
+      return html(tryPage({ offers, trouble, chosen, tasks: records.tasks().length, nightlyBudget: nightlyBudget(), left: leftToday() }));
+    } catch (error) {
+      return cantRead(error);
+    }
+  }
+
+  /** Has a model attempt the Tasks at once: a Night of its own, within what is left of the day's budget. */
+  async function startTry(request: Request, server: Bun.Server<undefined>) {
+    server.timeout(request, 120);
+    const form = await request.formData();
+    const seen = await seeOffers();
+    if (seen instanceof Response) return seen;
+    const offer = seen.offers.find((one) => nameOffer(one) === form.get("model"));
+    if (!offer) return html(notice(NOT_OFFERED, TO_MODELS), 400);
+    const ways = await readWays(seen.router, offer).catch(cantRead);
+    if (ways instanceof Response) return ways;
+    const pin = form.get("upstream");
+    const way = ways.find(({ upstream }) => (upstream?.pin ?? null) === pin);
+    if (!way) return html(notice("Pick one of the upstream providers listed for this model.", TO_MODELS), 400);
+    const isSame = (arm: Arm) => arm.door === offer.door && expected(arm).model === offer.answersAs && (arm.upstream?.pin ?? null) === pin;
+    if (watchedArms().some(isSame)) return html(notice("Canary runs this one every night already. Its figures are on your page.", TO_MODELS), 409);
+    const { doors, missing } = await findDoors([{ ...watchedArms()[0]!, door: offer.door }]);
+    if (missing) return html(connectNotice(missing.name, missing), 409);
+
+    // From here on nothing waits, so two presses at once can't both start one, and the money is counted as it is now.
+    const busy = whatIsUnderWay();
+    if (busy) return html(notice(busy), 409);
+    const known = whatIsKnown();
+    const { tasks, left } = known;
+    if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
+    const [{ arm, plan }] = planTries(offer, [way], known) as [Try];
+    if (plan.length === 0)
+      return html(notice(NOT_ENOUGH), 409);
+    records.saveArm(arm);
+    const night = { date: today(), budget: left, plan };
+    const id = records.beginNight(night);
+    void carryOutNight({ ...night, id, tasks, arms: [arm], doors, missing: null }, { sings: false });
+    return Response.redirect(`/#${encodeURIComponent(arm.id)}`, 303);
+  }
+
   /** There is one Cage, so setup, Nights, Runs, drills, builds and proofs go one at a time. */
   function whatIsUnderWay() {
     const oneAtATime = "There is one computer to run on, so they go one at a time.";
     if (records.setup()?.state === "preparing") return `This Canary is being set up. ${oneAtATime}`;
-    if (records.nights().some(({ state }) => state === "running")) return `A night's runs are under way. ${oneAtATime}`;
+    const night = records.nights().find(({ state }) => state === "running");
+    if (night) return `${isTry(night) ? "A model is being tried" : "A night's runs are under way"}. ${oneAtATime}`;
     if (records.runs().some((run) => run.outcome === null)) return `A run is already under way. ${oneAtATime}`;
     if (records.drills().some(({ state }) => state === "running")) return `A drill is under way. ${oneAtATime}`;
     const building = records.repositories().find(({ state }) => state === "building");
@@ -294,7 +391,7 @@ export function startPerch(options: PerchOptions): Perch {
   async function carryOutBuild(github: GitHub, modelUrl: string) {
     try {
       const sawVisibility = (isPrivate: boolean) => sawRepository(github, isPrivate);
-      const built = await buildCage({ ...jobs, empty: options.checkpoint, github, modelUrl, arms: records.arms(), sawVisibility });
+      const built = await buildCage({ ...jobs, empty: options.checkpoint, github, modelUrl, arms: watchedArms(), sawVisibility });
       if (!jobs.signal.aborted) records.finishBuild(github.repository, built);
     } catch (error) {
       if (jobs.signal.aborted) return;
@@ -387,7 +484,7 @@ export function startPerch(options: PerchOptions): Perch {
     return search;
   }
 
-  const comparedFirst = () => records.arms().slice(0, COMPARED_FIRST);
+  const comparedFirst = () => watchedArms().slice(0, COMPARED_FIRST);
 
   /** What one comparison of some commits may cost with the Arms that are compared first. */
   function costOfComparing(repository: string, commits: string[]) {
@@ -598,19 +695,23 @@ export function startPerch(options: PerchOptions): Perch {
 
   /** Everything seen so far, and what it comes to. */
   function findings(shown: Readable = records) {
-    const [tasks, arms, runs] = [shown.tasks(), shown.arms(), shown.runs()];
+    const [tasks, arms, tried, runs] = [shown.tasks(), watchedArms(), triedArms(), shown.runs()];
     const budget = nightlyBudget();
     // Each Arm attempts each Task of the plan once.
     const tasksTonight = planNight({ tasks, arms, runs, budget }).length / arms.length;
-    const found = verdict({
-      // A drill's Runs are kept apart, so none of these is one.
-      runs: runs.map((run) => ({ ...run, night: run.date, drill: false })),
-      backfill: [],
-      arms,
-      tasks,
-      runsPerNight: tasksTonight,
-    });
-    return { tasks, arms, runs, tasksTonight, nightlyBudget: budget, verdict: found };
+    const judge = (arms: Arm[]) =>
+      verdict({
+        // A drill's Runs are kept apart, so none of these is one.
+        runs: runs.filter((run) => arms.some(({ id }) => id === run.arm)).map((run) => ({ ...run, night: run.date, drill: false })),
+        backfill: [],
+        arms,
+        tasks,
+        runsPerNight: tasksTonight,
+      });
+    const found = judge(arms);
+    // A tried model has a Baseline of its own too, once it has been tried on enough days. The canary only says what became of the watched ones.
+    const baselines = [...found.baselines, ...judge(tried).baselines];
+    return { tasks, arms, tried, runs, tasksTonight, nightlyBudget: budget, verdict: { ...found, baselines } };
   }
 
   /** The page, with the controls when it is for the Owner. */
@@ -713,6 +814,8 @@ export function startPerch(options: PerchOptions): Perch {
         },
       },
       "/setup": { GET: showSetup, POST: ownersOwn(startSetup) },
+      "/models": { GET: showModels },
+      "/tries": { POST: ownersOwn(startTry) },
       "/runs": { POST: ownersOwn(() => startNight("Owner")) },
       "/nights": { POST: ownersOwn(() => startNight("schedule")) },
       "/drill": { POST: ownersOwn(() => startDrill("Owner")) },
@@ -753,6 +856,8 @@ function isFromElsewhere({ headers }: Request) {
   return origin !== null && URL.parse(origin)?.host !== headers.get("host");
 }
 
+const TO_MODELS = { text: "Back to the models", href: "/models" };
+const NOT_OFFERED = "None of your connectors offers that model.";
 const TO_SETUP = { text: "Back to setup", href: "/setup?step=repository" };
 
 /** The candidates of a search that are ticked in a form. */

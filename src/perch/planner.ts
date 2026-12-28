@@ -18,11 +18,13 @@ const LATEST = 3;
 /** Half a day short of a week, so that a Night a week later is past it. */
 const WEEK_MS = 6.5 * 24 * 60 * 60 * 1000;
 /** Sums of dollars come out a hair off as fractions. */
-const HAIR = 1e-9;
+export const HAIR = 1e-9;
 
 /** Decides which Runs a Night makes: each Task it takes is for every Arm, and those that waited longest go first. */
 export function planNight({ tasks, ...known }: Known & { tasks: Pick<Task, "id">[] }): Planned[] {
-  const lastTurn = new Map(known.runs.filter((run) => run.night !== null).map((run) => [run.task, run.id]));
+  // A Task that only a tried model attempted has not had its turn.
+  const own = known.runs.filter((run) => run.night !== null && known.arms.some(({ id }) => id === run.arm));
+  const lastTurn = new Map(own.map((run) => [run.task, run.id]));
   const turn = (task: Pick<Task, "id">) => lastTurn.get(task.id) ?? 0;
   const plan: Planned[] = [];
   let sum = 0;

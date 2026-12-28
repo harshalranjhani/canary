@@ -18,7 +18,7 @@ type Sung = {
 /** What the canary sings after a Night: the page's own sentence, then the figures of the Night's column. */
 export function wordsOf({ verdict: { sentence }, night, runs, arms }: Sung) {
   const spoken = arms.reduce((text, arm) => text.replaceAll(describe(arm), nameOf(arm).join(" ")), sentence);
-  const ended = runs.filter((run) => run.date === night.date && run.outcome);
+  const ended = runs.filter((run) => run.date === night.date && run.outcome && arms.some(({ id }) => id === run.arm));
   const counted = ended.filter((run) => run.cause !== "ours");
   const notCounted = ended.length - counted.length;
   return [
@@ -47,10 +47,10 @@ function figures(counted: Run[], arms: Arm[], named: boolean) {
   return told.length === 1 ? told[0]! : `${told.slice(0, -1).join(", ")}, and ${told.at(-1)}`;
 }
 
-/** What tells an Arm apart, in parts that are read out well: "v4.1" comes out as "v forty point one". */
+/** What tells a watched Arm apart, in parts that are read out well: "v4.1" comes out as "v forty point one". */
 function nameOf({ model, door, upstream }: Arm) {
   const words = model.split("/").at(-1)!.replace(/\bv(?=\d)/g, "").split("-");
-  return [...words, `via ${door}`, `from ${upstream.name}`];
+  return upstream ? [...words, `via ${door}`, `from ${upstream.name}`] : [...words, `direct from ${door}`];
 }
 
 /** Has Deepgram say the words, and gives the audio as MP3. */

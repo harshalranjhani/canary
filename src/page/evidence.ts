@@ -1,11 +1,12 @@
-import { describe, type Arm } from "../perch/arms.ts";
+import { describe, describeModel, expected, type Arm } from "../perch/arms.ts";
 import { median } from "../perch/median.ts";
 import type { Planned } from "../perch/planner.ts";
 import type { AnyRun, Night, Run } from "../perch/records.ts";
 import type { ShownTask } from "../perch/tasks.ts";
+import { triedIn } from "../perch/tries.ts";
 import { BASELINE_NIGHTS, day, LEAST_POINTS, percent, tally, type Tally, type Verdict } from "../perch/verdict.ts";
-import { html } from "./html.ts";
-import { dollars, duration, ending, isOurs, look, when } from "./wording.ts";
+import { html, type Html } from "./html.ts";
+import { dollars, duration, ending, isOurs, look, when, whoAnswered } from "./wording.ts";
 
 /** What Canary has seen, and what it makes of it. */
 export type Findings = { tasks: ShownTask[]; arms: Arm[]; runs: Run[]; nights: Night[]; verdict: Verdict };
@@ -25,7 +26,7 @@ export function evidence({ tasks, arms, runs, nights, verdict }: Findings) {
   }));
   return html`<section id="evidence">
 <h2>The evidence</h2>
-${nights.length > 0 && lastNight(nights.at(-1)!, runs)}
+${nights.length > 0 && lastNight(nights.at(-1)!, runs, arms)}
 ${runs.length === 0 && html`<p>No runs yet.</p>`}
 ${runs.length > 0 && html`<p class="faint">Each square is one run: an agent attempting one task once. ${
     tasks.some((task) => "withheld" in task)
@@ -35,7 +36,7 @@ ${runs.length > 0 && html`<p class="faint">Each square is one run: an agent atte
 <ul class="key"><li><span class="run passed"></span> Passed</li><li><span class="run failed"></span> Failed</li><li><span class="run running"></span> Still going</li>
 ${NOT_MADE.map(([kind, text]) => notMade.some((one) => one.look === kind) && html`<li><span class="run ${kind}"></span> ${text}</li>`)}
 ${verdict.baselines.length > 0 && html`<li><span class="swatch"></span> Within ${LEAST_POINTS} points either side of the baseline</li>`}</ul>`}
-${shown.map((one) => watched({ ...one, notMade: notMade.filter(({ arm }) => arm === one.arm.id) }, tasks, dates, nights))}
+${shown.map((one) => watched({ ...one, moved: moves(one.arm, ours, dates), notMade: notMade.filter(({ arm }) => arm === one.arm.id) }, tasks, dates, nights))}
 ${ours.length > 0 && html`<details${ours.length <= FEW && html` open`}><summary class="trouble">Canary's own trouble: ${ours.length} ${ours.length === 1 ? "run" : "runs"} not counted</summary>
 <p>These runs failed because of the computer, the network or the connection to the model, not the agent.</p>
 <ol class="troubles">${ours.map((run) => oursItem(run, tasks, arms))}</ol></details>`}
@@ -43,11 +44,23 @@ ${ours.length > 0 && html`<details${ours.length <= FEW && html` open`}><summary 
 }
 
 /** What became of the last Night, in one line. */
-function lastNight({ id, date, budget, plan, state, note }: Night, runs: Run[]) {
+function lastNight({ id, date, budget, plan, state, note }: Night, runs: Run[], arms: Arm[]) {
   const begun = runs.filter((run) => run.night === id).length;
-  return html`<p id="last-night"${state === "running" && html` class="under-way"`}>Night of ${day(date)}: ${plan.length} ${plan.length === 1 ? "run" : "runs"} planned within $${budget.toFixed(2)}, ${begun} begun.${
+  const tried = triedIn({ plan }, arms);
+  return html`<p id="last-night"${state === "running" && html` class="under-way"`}>${tried ? `Trying ${describeModel(tried)} on ${day(date)}` : `Night of ${day(date)}`}: ${plan.length} ${plan.length === 1 ? "run" : "runs"} planned within $${budget.toFixed(2)}, ${begun} begun.${
     state === "running" ? " Under way." : state === "incomplete" ? " Incomplete." : ""
   }${note && ` ${note}`}</p>`;
+}
+
+/** Each day on which something other than an Arm's own model and upstream answered for it. */
+function moves(arm: Arm, ours: Run[], dates: string[]) {
+  const wanted = expected(arm);
+  const strayed = ours.filter((run) => run.arm === arm.id && run.model && (run.model !== wanted.model || run.upstream !== wanted.upstream));
+  return dates.flatMap((date) => {
+    const its = strayed.filter((run) => run.date === date);
+    const answered = [...new Set(its.map(whoAnswered))];
+    return its.length ? [html`<br><span class="faint">On ${day(date)}, ${new Intl.ListFormat("en-GB").format(answered)} answered in place of ${whoAnswered(wanted)}. ${its.length === 1 ? "That run isn't" : `Those ${its.length} runs aren't`} counted.</span>`] : [];
+  });
 }
 
 type NotMade = Planned & { date: string; look: "waiting" | "skipped" };
@@ -65,15 +78,17 @@ function leftOut({ id, date, plan, state }: Night, runs: Run[]): NotMade[] {
     .map((planned) => ({ ...planned, date, look: state === "running" ? "waiting" : "skipped" }));
 }
 
-type Watched = { arm: Arm; runs: Run[]; baseline: Verdict["baselines"][number] | null; notMade: NotMade[] };
+type Watched = { arm: Arm; runs: Run[]; baseline: Verdict["baselines"][number] | null; notMade: NotMade[]; moved: Html[] };
 
-function watched({ arm, runs, baseline, notMade }: Watched, tasks: ShownTask[], dates: string[], nights: Night[]) {
+function watched({ arm, runs, baseline, notMade, moved }: Watched, tasks: ShownTask[], dates: string[], nights: Night[]) {
   const byDate = dates.map((date) => ({ date, runs: runs.filter((run) => run.date === date) }));
-  const isIncomplete = (date: string) => nights.some((night) => night.date === date && night.state === "incomplete");
+  // A Night with no plan at all was cut short for every Arm.
+  const isIts = ({ plan }: Night) => plan.length === 0 || plan.some((planned) => planned.arm === arm.id);
+  const isIncomplete = (date: string) => nights.some((night) => night.date === date && night.state === "incomplete" && isIts(night));
   const rates = byDate.map((of) => tally(of.runs.filter((run) => run.outcome)));
   return html`
-<figure>
-<figcaption>${describe(arm)}<br><span class="faint">${baseline ? `Baseline ${percent(baseline)}, from ${ofRuns(baseline)}` : `No baseline yet: it takes ${BASELINE_NIGHTS} nights`}</span></figcaption>
+<figure id="${arm.id}">
+<figcaption>${describe(arm)}<br><span class="faint">${baseline ? `Baseline ${percent(baseline)}, from ${ofRuns(baseline)}` : `No baseline yet: it takes ${BASELINE_NIGHTS} nights`}</span>${moved}</figcaption>
 <div class="nights" tabindex="0" role="group" aria-label="Runs by night">
 <table class="grid" style="--nights: ${dates.length}">
 ${dates.length > 0 && html`<thead><tr><th scope="col">Night</th>${dates.map((date) => html`<th scope="col">${day(date)}${isIncomplete(date) && html`<br><span>not complete</span>`}</th>`)}</tr></thead>`}
