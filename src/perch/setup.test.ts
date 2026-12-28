@@ -19,19 +19,23 @@ const BY_NAME: Commit = {
   message: "Greet people by name\n\nGiven a name, greet.sh should say hello to it.",
   files: { "greet.sh": "echo hello $1\n", "test/name.test.sh": '[ "$(sh greet.sh Ada)" = "hello Ada" ]\n' },
 };
+const WAVE: Commit = {
+  message: "Wave to people as well",
+  files: { "wave.sh": "echo wave\n", "test/wave.test.sh": "[ -f wave.sh ]\n" },
+};
 const NOTHING_NEW: Commit = {
   message: "Explain how to greet the world",
   files: { "notes.txt": "Run greet.sh.\n", "test/again.test.sh": '[ "$(sh greet.sh)" = hello ]\n' },
 };
 
 /** A coding agent that makes the fix and says so on its stream, as whichever model it was asked to be. */
-const FIXES = `echo 'echo hello $1' >greet.sh
+const fixesFor = (cost: number) => `echo 'echo hello $1' >greet.sh
 sed "s|${CURRENT.model}|$ANTHROPIC_MODEL|" <<'STREAM'
-${stream([{ in: 100, out: 10, cost: 0.002 }])}STREAM`;
+${stream([{ in: 100, out: 10, cost }])}STREAM`;
 
 /** A Canary nobody has set up yet. */
-function empty({ commits = [FIRST, BY_NAME, NOTHING_NEW], others, ...options }: Setup & { commits?: Commit[]; others?: string[] } = {}) {
-  const cage = new LocalCage(FIXES);
+function empty({ commits = [FIRST, BY_NAME, NOTHING_NEW], others, runCosts = 0.002, ...options }: Setup & { commits?: Commit[]; others?: string[]; runCosts?: number } = {}) {
+  const cage = new LocalCage(fixesFor(runCosts));
   afterTest(() => cage.remove());
   const repository: Repository = { name: NAME, commits, others };
   return { ...perchWith({ repository, proposals: [COMMANDS], tasks: [], arms: [CURRENT, PREVIOUS, CHEAPEST], cage, ...options }), cage };
@@ -149,7 +153,7 @@ test("Start shows what it will cost, and both sums the Owner changes are the one
   const { setup, browser, cage } = empty({ commits: [FIRST, ...many(12)] });
   await toStart(setup);
   // Ten tasks for two agents, at the cent a run is guessed to cost.
-  expect(setup.step("start")).toContain("First comparison: about $0.20. Then up to $5.00 a night. Nothing has been spent yet.");
+  expect(setup.step("start")).toContain("First comparison: about $0.20. Then up to $5.00 a night. Nothing is spent until you press Start.");
   const ten = setup.candidates.filter(({ ticked }) => ticked);
   await setup.press("Work out the cost again", (fields) => fields.delete("commit", ten[0]!.sha));
   expect(setup.step("start")).toContain("about $0.18");
@@ -170,7 +174,7 @@ test("Start shows what it will cost, and both sums the Owner changes are the one
 });
 
 test("the first comparison keeps to the sum the Owner gave it", async () => {
-  const { setup, browser } = empty({ commits: [FIRST, BY_NAME, { message: "Wave to people as well", files: { "wave.sh": "echo wave\n", "test/wave.test.sh": "[ -f wave.sh ]\n" } }] });
+  const { setup, browser } = empty({ commits: [FIRST, BY_NAME, WAVE] });
   await toStart(setup);
   await setup.press("Start", (fields) => fields.set("first", "0.02"));
   await setup.until("The first comparison is done");
@@ -206,7 +210,7 @@ test("when no commit makes a fair task, setup stops and the ticks are still ther
   await setup.press("Start");
   await setup.until("Setup stopped.");
   expect(setup.text).toContain("Rejected. Its tests pass without the fix.");
-  expect(setup.step("start")).toContain("None of these commits could be proven to make a fair task");
+  expect(setup.step("start")).toContain("None of these commits makes a fair task");
   expect(await browser.squares()).toEqual([]);
   await setup.press("Go back and try again");
   expect(setup.steps).toHaveLength(4);
@@ -253,4 +257,57 @@ test("the Owner's page leads to setup until it is done, and a Visitor's never do
   expect(await says()).toContain("See how setup is going");
   await setup.until("The first comparison is done");
   expect((await browser.firstScreen("owner")).html).not.toContain("/setup");
+});
+
+test("runs that cost more than guessed still make a whole comparison, and one the limit cuts short can be started again", async () => {
+  const { setup, browser } = empty({ commits: [FIRST, BY_NAME], runCosts: 0.015 });
+  await toStart(setup);
+  expect(setup.step("start")).toContain("about $0.02");
+  await setup.press("Start", (fields) => fields.set("first", "0.02"));
+  await setup.until("The first comparison was cut short");
+  expect(setup.step("start")).toContain("1 of 2 runs made. The rest no longer fit the budget.");
+  expect((await browser.firstScreen("owner")).text).toContain("Setup stopped: see why");
+
+  await setup.press("Go back and try again");
+  await setup.press("Start");
+  await setup.until("The first comparison is done");
+  expect(setup.step("start")).toContain("2 of 2 runs made");
+});
+
+test("a commit the Owner unticks after an earlier try isn't used, although it was proven", async () => {
+  const { setup, browser, connectors } = empty({ commits: [FIRST, BY_NAME, WAVE] });
+  await toStart(setup);
+  await setup.press("Start");
+  await setup.until("Proven.");
+  connectors.openrouter = false;
+  await setup.until("Setup stopped. OpenRouter isn't connected.");
+  connectors.openrouter = true;
+  expect(await browser.home()).toContain("Wave to people as well");
+
+  await setup.press("Go back and try again");
+  const wave = setup.candidates.find(({ text }) => text.includes("Wave"))!;
+  await setup.press("Start", (fields) => fields.delete("commit", wave.sha));
+  await setup.until("The first comparison is done");
+  expect(await browser.home()).toContain("Greet people by name");
+  expect(await browser.home()).not.toContain("Wave to people as well");
+});
+
+test("when the Cage fails during every proof, setup doesn't blame the commits", async () => {
+  const { setup, cage } = empty();
+  const restore = cage.restore.bind(cage);
+  cage.restore = (checkpoint) => (checkpoint === "built" ? restore(checkpoint) : Promise.reject(new Error("sprite_not_running")));
+  await toStart(setup);
+  await setup.press("Start");
+  await setup.until("Setup stopped.");
+  expect(setup.step("start")).toContain("Canary couldn't find out whether these commits make fair tasks.");
+  expect(setup.step("candidates")).toContain("Couldn't be proven. sprite_not_running");
+});
+
+test("a ticked commit that is no longer a candidate isn't dropped without a word", async () => {
+  const { setup, cage } = empty();
+  await toStart(setup);
+  await setup.press("Start", (fields) => fields.append("commit", "a".repeat(40)));
+  expect(setup.status).toBe(409);
+  expect(setup.text).toContain("no longer among the candidates");
+  expect(cage.log).toEqual([]);
 });

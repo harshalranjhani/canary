@@ -71,9 +71,9 @@ ${howItWorks(shown)}
 
 /** Shown until setup has led to a comparison, or the Owner has proven a Task without it. */
 function wayToSetup({ setup, proofs }: OwnersOwn) {
-  if (setup?.state === "started" || (!setup && proofs.some(({ state }) => state === "proven"))) return null;
-  const text = { preparing: "See how setup is going", stopped: "Setup stopped: see why" };
-  return html`<a class="button primary" href="/setup">${setup ? text[setup.state as keyof typeof text] : "Set up your Canary"}</a>`;
+  const words: Record<Setup["state"], string | null> = { preparing: "See how setup is going", stopped: "Setup stopped: see why", started: null };
+  const text = setup ? words[setup.state] : proofs.some(({ state }) => state === "proven") ? null : "Set up your Canary";
+  return text && html`<a class="button primary" href="/setup">${text}</a>`;
 }
 
 function yourControls(schedule: ScheduleSeen, budget: number) {
@@ -146,10 +146,15 @@ export function noCandidates(repository: string, { read, leftOut }: Search) {
 <p>Try another repository.</p>`;
 }
 
-function candidateItem(repository: string, { sha, title, date, reason }: Candidate) {
-  return html`<li><a href="https://github.com/${repository}/commit/${sha}">${title}</a>
-<p>${date.slice(0, 10)} · ${reason}</p>
-${makeTask(repository, sha, "Make it a task")}</li>`;
+/** A commit by its title, with why it is a candidate. */
+export function candidateLines(repository: string, { sha, title, date, reason }: Candidate) {
+  return html`<a href="https://github.com/${repository}/commit/${sha}" target="_blank" rel="noopener">${title}</a>
+<p>${date.slice(0, 10)} · ${reason}</p>`;
+}
+
+function candidateItem(repository: string, candidate: Candidate) {
+  return html`<li>${candidateLines(repository, candidate)}
+${makeTask(repository, candidate.sha, "Make it a task")}</li>`;
 }
 
 function makeTask(repository: string, commit: string, text: string) {

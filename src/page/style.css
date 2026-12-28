@@ -138,21 +138,18 @@ details > .trouble { cursor: pointer; font-weight: 600; margin-top: 1.75rem; }
 /* A time field is a little taller by itself than the others. */
 #controls .ask input { width: 9rem; height: 2.375rem; }
 
-.connectors, .checks { margin: 0; padding: 0; list-style: none; }
-.connectors li, .checks li { border-top: 1px solid var(--line); padding: 0.75rem 0; overflow-wrap: anywhere; }
-.connectors p, .checks p { margin: 0.125rem 0 0; color: var(--faint); }
+:is(.candidates, .connectors, .checks) { margin: 0; padding: 0; list-style: none; }
+:is(.candidates, .connectors, .checks) li { border-top: 1px solid var(--line); padding: 0.75rem 0; overflow-wrap: anywhere; }
+:is(.candidates, .connectors, .checks) p { margin: 0.125rem 0 0; color: var(--faint); }
 .checks li { display: flex; gap: 0.75rem; }
 .checks li > div { min-width: 0; }
 .checks input { flex: none; width: 1.125rem; height: 1.125rem; margin: 0.1875rem 0 0; accent-color: var(--ink); }
-.checks p.now { color: var(--ink); }
+.checks li p.now { color: var(--ink); }
 .setup section > form, .setup .go { margin-top: 1.25rem; }
 .setup .go { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .setup select, .setup .ask input { display: block; max-width: 100%; }
 .setup .ask input { width: 9rem; }
 
-.candidates { margin: 0; padding: 0; list-style: none; }
-.candidates li { border-top: 1px solid var(--line); padding: 0.75rem 0; overflow-wrap: anywhere; }
-.candidates p { margin: 0.125rem 0 0; color: var(--faint); }
 .candidates form { margin-top: 0.5rem; }
 
 input, select {

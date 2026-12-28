@@ -83,6 +83,9 @@ export type Setup = {
   night: number | null;
 };
 
+/** What the Owner chose in setup. */
+export type ToSetUp = Pick<Setup, "repository" | "candidates" | "budget">;
+
 const SCHEMA = `
   create table if not exists repos (
     name text primary key collate nocase, -- as GitHub has it
@@ -180,6 +183,17 @@ export class Records {
     this.db.query("update proofs set state = 'failed', note = ? where task = ?").run(note, task);
   }
 
+  /** Forgets Tasks made from commits, but for those with Runs: what the Runs were of has to stay known. */
+  forgetTasks(ids: string[]) {
+    this.db.transaction(() => {
+      for (const id of ids)
+        if (!this.db.query("select 1 from runs where task = ?").get(id)) {
+          this.db.query("delete from proofs where task = ?").run(id);
+          this.db.query("delete from tasks where id = ?").run(id);
+        }
+    })();
+  }
+
   /** The files of a proven Task. */
   pack(task: string): Pack {
     const { testFiles, ...files } = this.db.query(`select "start", tests, testFiles from proofs where task = ?`).get(task) as any;
@@ -273,7 +287,7 @@ export class Records {
     return row && { ...row, candidates: JSON.parse(row.candidates) };
   }
 
-  beginSetup({ repository, candidates, budget }: Pick<Setup, "repository" | "candidates" | "budget">) {
+  beginSetup({ repository, candidates, budget }: ToSetUp) {
     this.db
       .query("insert into setups (startedAt, repository, candidates, budget, state) values (?, ?, ?, ?, 'preparing')")
       .run(new Date().toISOString(), repository, JSON.stringify(candidates), budget);

@@ -60,7 +60,7 @@ test("without Deepgram, or when it fails, the Night ends as ever and the canary 
     for (const at of ["page", "owner"] as const) {
       const { html, canary } = await browser.firstScreen(at);
       expect(canary).toBe("Asleep");
-      expect(html).not.toMatch(/song|<a\b|<audio/i);
+      expect(html).not.toMatch(/song|<a\b(?![^>]*href="\/setup")|<audio/i);
     }
   }
 });
