@@ -11,6 +11,10 @@ export type Run = {
   task: string;
   arm: string;
   startedAt: string;
+  /** The day it began where the Owner is, or, in a Night, the day the Night did. */
+  date: string;
+  /** The Night that planned it. Null for one the Owner asked for by itself. */
+  night: number | null;
   /** Null while the Run is still going. */
   outcome: Finished["outcome"] | null;
   cause: Finished["cause"];
@@ -25,8 +29,20 @@ export type Run = {
   upstream: string | null;
 };
 
-/** The date of the Night a Run belongs to: the day it began, while there is no schedule to say otherwise. */
-export const nightOf = (run: Run) => run.startedAt.slice(0, 10);
+export type Night = {
+  id: number;
+  startedAt: string;
+  /** The day it began where the Owner is, as in "2026-12-30". */
+  date: string;
+  /** The most it may spend, in dollars. */
+  budget: number;
+  /** The Runs it is to make, by the ids of their Task and Arm, in order. */
+  plan: { task: string; arm: string }[];
+  /** "incomplete" when something other than its budget kept it from its plan. */
+  state: "running" | "finished" | "incomplete";
+  /** What there is to say about how it ended. */
+  note: string | null;
+};
 
 export type Artifacts = { transcript: string; diff: string; testOutput: string };
 
@@ -65,11 +81,18 @@ const SCHEMA = `
     "start" text, tests text, testFiles text -- the Task's files, once it is proven
   );
   create table if not exists arms (id text primary key, definition text not null);
+  create table if not exists nights (
+    id integer primary key autoincrement,
+    startedAt text not null, date text not null,
+    budget real not null, plan text not null,
+    state text not null, note text
+  );
   create table if not exists runs (
     id integer primary key autoincrement,
     task text not null references tasks (id),
     arm text not null references arms (id),
-    startedAt text not null,
+    startedAt text not null, date text not null,
+    night integer references nights (id),
     outcome text, cause text, note text,
     turns integer, tokensIn integer, tokensCached integer, tokensOut integer,
     seconds real, cost real, model text, upstream text
@@ -154,10 +177,26 @@ export class Records {
     return this.db.query("select transcript, diff, testOutput from artifacts where run = ?").get(run) as Artifacts | null;
   }
 
-  begin(task: string, arm: string) {
+  nights(): Night[] {
+    const rows = this.db.query("select * from nights order by id").all() as (Omit<Night, "plan"> & { plan: string })[];
+    return rows.map((row) => ({ ...row, plan: JSON.parse(row.plan) }));
+  }
+
+  beginNight({ date, budget, plan }: Pick<Night, "date" | "budget" | "plan">) {
     const { lastInsertRowid } = this.db
-      .query("insert into runs (task, arm, startedAt) values (?, ?, ?)")
-      .run(task, arm, new Date().toISOString());
+      .query("insert into nights (startedAt, date, budget, plan, state) values (?, ?, ?, ?, 'running')")
+      .run(new Date().toISOString(), date, budget, JSON.stringify(plan));
+    return Number(lastInsertRowid);
+  }
+
+  endNight(id: number, { state, note }: Pick<Night, "state" | "note">) {
+    this.db.query("update nights set state = ?, note = ? where id = ?").run(state, note, id);
+  }
+
+  begin({ task, arm, date, night }: Pick<Run, "task" | "arm" | "date" | "night">) {
+    const { lastInsertRowid } = this.db
+      .query("insert into runs (task, arm, startedAt, date, night) values (?, ?, ?, ?, ?)")
+      .run(task, arm, new Date().toISOString(), date, night);
     return Number(lastInsertRowid);
   }
 
@@ -212,8 +251,9 @@ export class Records {
     this.db.query("update repos set state = 'failed', note = ?, output = ? where name = ?").run(note, output, name);
   }
 
-  /** Files a Run, a build or a proof that was still going when the Perch last stopped: nothing is watching it any more. */
+  /** Files a Night, a Run, a build or a proof that was still going when the Perch last stopped: nothing is watching it any more. */
   closeInterrupted() {
+    this.db.query("update nights set state = 'incomplete', note = ? where state = 'running'").run("The Perch restarted during this night.");
     this.db.query("update repos set state = 'failed', note = ? where state = 'building'").run("The Perch restarted during this build.");
     this.db.query("update proofs set state = 'failed', note = ? where state = 'proving'").run("The Perch restarted during this proof.");
     this.db

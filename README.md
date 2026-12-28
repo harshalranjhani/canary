@@ -4,6 +4,8 @@ A personal agent that keeps watch on the coding agent you pay for. Every night i
 
 Built on Fly.io Sprites for Hack-mas 2026. The plan is in [spec.md](spec.md). So far one Run works end to end: a Task from [tasks/](tasks/) is attempted in a restored Cage, checked by its tests, and shown on the page with its evidence. Canary can also build the Cage for a repository: its own agent works out how to install and test it, and what worked is checkpointed. The Owner can also name one of their GitHub repositories and see which of its commits would make good Tasks. A chosen commit becomes a Task once its tests have failed three times without the fix and passed three times with it.
 
+Every night, at a time set with [scripts/schedule-nights.sh](scripts/schedule-nights.sh), each Arm attempts as many Tasks as the budget covers, and the Tasks take turns when not all of them fit.
+
 The page shows whether the canary is Singing, Quiet or Asleep, with one sentence saying why, then the evidence by Night, the agents compared, and how it is kept honest.
 
 Run the tests with `bun test`. There is nothing to install.

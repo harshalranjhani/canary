@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, and a commit can be turned into a proven Task.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, a commit can be turned into a proven Task, and a Night runs on a schedule.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -232,6 +232,17 @@ On a schedule (default 02:30 in the owner's time zone), for each task and each a
 4. When it stops, copy the commit's tests in and run the check.
 5. Keep the result, the agent's full transcript, the diff it made, the test output, and the tokens, time and cost.
 
+How that works (ticket 10, 28 December 2026):
+
+- **The schedule** is an automation on the perch called `canary-night`, made from outside by [scripts/schedule-nights.sh](scripts/schedule-nights.sh). At the owner's time it posts to `/nights` on the Owner service. If the cage is in use the answer is 503, and `curl` asks again each minute for up to two hours.
+- **The time zone lives in the schedule.** Only the Fly CLI can set one; `sprite-env` inside the perch has no option for it, but it can read it, and it can change the time and leave the zone as it was. So the perch reads the zone from the schedule when it starts, and a night belongs to the day it began there.
+- **The plan.** A task is taken for every arm or not at all, as many as the budget is likely to cover, those that waited longest first. A run is expected to cost the dearest of that task's last three with that arm; failing those, the arm's average; failing that, a guess written with the arm ($0.01 for ours).
+- **The budget holds during the night too.** Before each run, what was spent and what the rest of that task is likely to cost must still fit, or the night ends there and says so. One run that costs far more than expected can still go over: nothing stops a run on its cost. What Canary's own agent spends reading a failure isn't counted.
+- **The full set runs weekly by taking turns**, never by going over the budget. When the budget is too small to get through every task in seven nights, the page says so. A task that alone costs more than the budget never fits.
+- **A night always ends.** A run stopped at a limit, or lost to Canary's own trouble, is filed and the next one starts. A night cut off by a restart, or one that found OpenRouter not connected, is marked "not complete" on the page, and isn't taken up again.
+- **On the page** a night is a column, and a run it planned but never made has its own mark.
+- Tried on two real Sprites (since destroyed), with a script standing in for the coding agent, so no model was called. The perch was asleep, was woken by the schedule at 13:26:00 UTC, began the night at 13:26:01, and made three runs, one an arm, about 11 s each (5 s of that the stand-in). Then it checkpointed itself.
+
 ### 6. It reads the failures
 
 Each failed run is filed under one cause:
@@ -303,7 +314,7 @@ A second cage forked from the same checkpoint, so two arms run at once, is left 
 ### `canary-perch`
 
 - Canary's own agent: finds tasks, builds the cage, reads failures, writes the report.
-- The schedule: a Sprite automation on a cron expression. The Sprite sleeps the rest of the time.
+- The schedule: a Sprite automation on a cron expression, in the owner's time zone. The Sprite sleeps the rest of the time.
 - The records: one SQLite file.
 - Two HTTP services: the page, and the Owner's controls. See [Sign-in](#sign-in).
 - Connectors: GitHub (read repositories), a model connector for its own thinking, Deepgram.
@@ -541,7 +552,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `tasks` | Commit, parent, request (original and tidied), test command, checkpoint |
 | `proofs` | Per task made from a commit: state, what was found, what the tests printed, and the task's files once proven |
 | `arms` | Agent, version, model, door, pinned upstream if the door is a router, settings, kind (frozen, latest, bare) |
-| `nights` | When, budget, which runs were planned |
+| `nights` | When, budget, which runs were planned, whether it finished |
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
@@ -869,6 +880,7 @@ That is thin for ten proven tasks from one repository. The first plan was `alfre
 - Current and Previous share one upstream at one quantization, so the only difference between them is the snapshot.
 - Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
 - Canary's own agent uses the Current arm's model and upstream.
+- Cheapest is asked for as `primalabs/mxfp4`, read from OpenRouter's public list of endpoints on 28 December; no request has been made to it yet. It may not be cheaper in practice: it charges $0.018 per million for input from the cache, where StepFun charges $0.0015, and most of a run's input comes from the cache. On ticket 06's measured runs the two come to about the same.
 - The nightly budget is $0.40, with tasks rotated to fit.
 - **What a run costs, measured** on 28 December 2026 (ticket 06) with the Current arm, on the hand-written task in `tasks/durations-with-days`: two runs, both passed, took 10 and 11 turns, 85,306 and 104,455 input tokens (66,560 and 85,248 of them from the cache), 1,258 and 1,355 output tokens, 10.8 and 11.4 s, and cost **$0.00186 and $0.00196**. The key's own usage rose by the same $0.0038. That is a very small repository with a one-file fix, so expect a real task to cost more. Most of the input is the conversation being sent again each turn, and most of that came from the cache. At this size $0.40 pays for about 200 runs; the budget should be checked again once tasks from a real repository have run (ticket 10).
 - The drill's weaker model is a setting. Ours is chosen after the first real runs: the cheapest small model that fails the drill tasks, found with Try a model.

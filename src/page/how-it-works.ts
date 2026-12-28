@@ -17,9 +17,20 @@ const SPRITES = [
   ["A real project's database and services", "Docker inside the Sprite, kept in the checkpoint"],
 ];
 
-type Plan = { tasks: Task[]; arms: Arm[]; verdict: Verdict; nightlyBudget: number };
+type Plan = { tasks: Task[]; arms: Arm[]; verdict: Verdict; nightlyBudget: number; tasksTonight: number };
 
-export function howItWorks({ tasks, arms, verdict: { nightsToConfirm }, nightlyBudget }: Plan) {
+const DAYS_A_WEEK = 7;
+
+/** How the Tasks share the budget, when not all of them fit. */
+function turns(all: number, tonight: number) {
+  if (tonight === all) return "";
+  if (tonight === 0) return " No task fits this budget, so nothing will run.";
+  const nights = Math.ceil(all / tonight);
+  const long = nights > DAYS_A_WEEK ? " That is more than a week: a larger budget would run them all weekly." : "";
+  return ` ${tonight} of the ${all} tasks ${tonight === 1 ? "fits" : "fit"} tonight, and they take turns: each has its turn about every ${nights} nights.${long}`;
+}
+
+export function howItWorks({ tasks, arms, verdict: { nightsToConfirm }, nightlyBudget, tasksTonight }: Plan) {
   const doors = [...new Set(arms.map((arm) => `${arm.door}, pinned to ${arm.upstream.name}`))];
   const byHand = tasks.filter((task) => !("repository" in task)).length;
   const fromWhere =
@@ -29,11 +40,11 @@ export function howItWorks({ tasks, arms, verdict: { nightsToConfirm }, nightlyB
 <dl class="honest">
 <div><dt>What is measured</dt> <dd>Whether a coding agent can make a change whose result is already known. It starts from the code just before the change, is given the request, and passes only if the change's own tests pass afterwards and no test that passed before now fails. No model's opinion decides it.${fromWhere}</dd></div>
 <div><dt>Which door</dt> <dd>${new Intl.ListFormat("en-GB").format(doors)}. A door is the way a model is reached. No other host may answer; if one does, the run isn't counted. This is API billing, not a subscription, which may behave differently.</dd></div>
-<div><dt>Tonight's budget</dt> <dd>$${nightlyBudget.toFixed(2)}, the most a night is meant to spend on all its runs together.</dd></div>
+<div><dt>Tonight's budget</dt> <dd>$${nightlyBudget.toFixed(2)}, the most a night is meant to spend on all its runs together.${turns(tasks.length, tasksTonight)}</dd></div>
 <div><dt>Nights to confirm a change</dt> <dd>${
     nightsToConfirm === null
-      ? "There are no tasks to run yet."
-      : `About ${nightsToConfirm} ${nightsToConfirm === 1 ? "night" : "nights"}, with each task run once a night, to tell a pass rate of 80% from one of 60%.${
+      ? tasks.length ? "None can be, on this budget." : "There are no tasks to run yet."
+      : `About ${nightsToConfirm} ${nightsToConfirm === 1 ? "night" : "nights"}, with ${tasksTonight === tasks.length ? "each task" : `${tasksTonight} of the tasks`} run once a night, to tell a pass rate of 80% from one of 60%.${
           nightsToConfirm > RECENT_NIGHTS ? ` That is more than the ${RECENT_NIGHTS} nights being compared, so on this plan only a larger drop is likely to be noticed.` : ""
         }`
   } The canary goes quiet only when the last ${RECENT_NIGHTS} nights are at least ${LEAST_POINTS} points under the baseline and that is unlikely to be chance.</dd></div>

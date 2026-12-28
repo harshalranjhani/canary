@@ -37,6 +37,8 @@ export function notice(message: string, link?: { text: string; href: string }) {
 type Shown = Findings & {
   /** The most a Night may spend, in dollars. */
   nightlyBudget: number;
+  /** How many of the Tasks fit in it. */
+  tasksTonight: number;
   /** Null on the page a Visitor sees. */
   owner: OwnersOwn | null;
 };

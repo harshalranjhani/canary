@@ -24,11 +24,20 @@ export class FakeCage implements Cage {
   /** The files in the Cage at the moment each job started. */
   seen: string[][] = [];
 
+  /** What to do instead for some Runs, counting from the first as 0. */
+  scriptFor: ((run: number) => Script | undefined) | null = null;
+  private runs = 0;
+
   constructor(public script: Script) {}
+
+  private get now() {
+    return this.scriptFor?.(this.runs - 1) ?? this.script;
+  }
 
   async restore(checkpoint: string) {
     this.log.push(`restore ${checkpoint}`);
-    if (this.script.refuseRestore) throw new Error(this.script.refuseRestore);
+    this.runs++;
+    if (this.now.refuseRestore) throw new Error(this.now.refuseRestore);
     this.disk.clear();
   }
 
@@ -51,12 +60,19 @@ export class FakeCage implements Cage {
   }
 
   async readResult(name: string): Promise<JobResult | null> {
-    if (this.script.hang) return null;
+    if (this.now.hang) return null;
     if (name === "build") return { exit: 0, outputs: {}, ...this.script.builds!.shift() };
-    const part = name.endsWith("agent") ? this.script.agent : this.script.check;
-    return { exit: 0, outputs: {}, ...part };
+    const { agent, check } = this.now;
+    if (!name.endsWith("agent")) return { exit: 0, outputs: {}, ...check };
+    const outputs = { ...agent?.outputs };
+    // Whichever model was asked for is the one that answers, unless the script names another.
+    const asked = this.jobs.at(-1)!.env.ANTHROPIC_MODEL!;
+    if (outputs.stream) outputs.stream = outputs.stream.replaceAll(`"${MODEL}"`, `"${asked}"`);
+    return { exit: 0, ...agent, outputs };
   }
 }
+
+const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
 type Response = { provider?: string; model?: string; in?: number; cached?: number; out?: number; cost?: number; stop?: string };
 
@@ -68,7 +84,7 @@ export function stream(responses: Response[], ending: object = {}): string {
       type: "stream_event",
       event: {
         type: "message_start",
-        message: { model: r.model ?? "deepseek/deepseek-v4.1-flash-1214", provider: r.provider ?? "StepFun" },
+        message: { model: r.model ?? MODEL, provider: r.provider ?? "StepFun" },
       },
     });
     lines.push({

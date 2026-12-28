@@ -32,7 +32,7 @@ const nights = () => [...document.querySelectorAll(".nights")];
 for (const grid of nights()) grid.scrollLeft = grid.scrollWidth;
 
 async function refresh() {
-  if (!document.querySelector("#evidence .nights .running, #tasks .proving, #repositories .building")) return;
+  if (!document.querySelector("#evidence .nights :is(.running, .waiting), #tasks .proving, #repositories .building")) return;
   try {
     // An open drawer gives the focus back to its square when it closes, so the square has to stay.
     if (!drawer.open) await replaceSections();

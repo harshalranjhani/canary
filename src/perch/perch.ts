@@ -6,13 +6,14 @@ import { BuildError, buildCage } from "./build.ts";
 import { findCandidates } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
-import { nightOf, Records } from "./records.ts";
+import { planNight, stillFits } from "./planner.ts";
+import { Records, type Night, type Run } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
-import { attempt, type JobPlan, type RunPlan } from "./runner.ts";
+import { attempt, type JobPlan } from "./runner.ts";
 import { packTask, readTask } from "./task-maker.ts";
-import type { CommitTask, WrittenTask } from "./tasks.ts";
+import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
 import { verdict } from "./verdict.ts";
 
 export type PerchOptions = {
@@ -28,6 +29,10 @@ export type PerchOptions = {
   arms: Arm[];
   /** The most a Night may spend, in dollars. */
   nightlyBudget: number;
+  /** Where the Owner is, as in "Asia/Kolkata": it says which day a Night belongs to. */
+  timeZone: string;
+  /** Checkpoints the Perch itself, records and all. Done after each Night. */
+  checkpointPerch(): Promise<void>;
   pagePort: number;
   ownerPort: number;
   /** How often to ask the Cage whether a job has ended. */
@@ -40,6 +45,11 @@ export type Perch = { page: string; owner: string; stop(): Promise<void> };
 
 /** Longer than copying a repository twice can take. */
 const COPYING_SECONDS = 15 * 60;
+/** Enough to write down how a Night ended and checkpoint the Perch, which can then sleep. */
+const CLOSING_SECONDS = 60;
+
+/** Where each connector a Run needs is, by name. */
+type Doors = Map<string, string>;
 
 /** Starts the Perch's two services: the page, and the Owner's copy of it with controls. */
 export function startPerch(options: PerchOptions): Perch {
@@ -50,6 +60,8 @@ export function startPerch(options: PerchOptions): Perch {
   const stopping = new AbortController();
   const { cage, pollMs, waitSeconds } = options;
   const jobs: JobPlan = { cage, pollMs, waitSeconds, signal: stopping.signal };
+  /** The day it is where the Owner is, as in "2026-12-30". */
+  const today = () => new Date().toLocaleDateString("en-CA", { timeZone: options.timeZone });
 
   /** Where a connector is, or the answer that tells the Owner how to connect it. */
   async function connect(name: string) {
@@ -72,27 +84,82 @@ export function startPerch(options: PerchOptions): Perch {
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), 409);
 
-    const [checkpoint, kit] =
-      "commit" in task ? [task.checkpoint, packedKit(task.testCommand, records.pack(task.id))] : [options.checkpoint, writtenKit(task)];
-    const id = records.begin(task.id, arm.id);
-    void carryOut(id, { task, kit, arm, baseUrl: door.baseUrl, modelUrl: ownDoor.baseUrl, checkpoint, name: `run-${id}` });
+    void makeRun(task, arm, new Map([[arm.door, door.baseUrl], [OWN_AGENT.door, ownDoor.baseUrl]]), { date: today(), night: null });
     return Response.redirect("/", 303);
   }
 
-  /** There is one Cage, so Runs, builds and proofs go one at a time. */
+  /** Has one Run made, and files it. */
+  async function makeRun(task: Task, arm: Arm, doors: Doors, when: Pick<Run, "date" | "night">) {
+    const [checkpoint, kit] =
+      "commit" in task ? [task.checkpoint, packedKit(task.testCommand, records.pack(task.id))] : [options.checkpoint, writtenKit(task)];
+    const id = records.begin({ task: task.id, arm: arm.id, ...when });
+    const [baseUrl, modelUrl] = [doors.get(arm.door)!, doors.get(OWN_AGENT.door)!];
+    const finished = await attempt({ ...jobs, task, kit, arm, baseUrl, modelUrl, checkpoint, name: `run-${id}` });
+    // A stopped Perch has closed its records; the Run is filed when it starts again.
+    if (!jobs.signal.aborted) records.finish(id, finished);
+  }
+
+  /** What the schedule asks for each night. */
+  async function startNight() {
+    const [tasks, arms, budget] = [records.tasks(), records.arms(), options.nightlyBudget];
+    if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
+
+    const doors: Doors = new Map();
+    let missing: string | null = null;
+    for (const name of new Set([...arms.map(({ door }) => door), OWN_AGENT.door])) {
+      const connector = await findConnector(options.bridge, name);
+      if ("missing" in connector) missing = connector.missing;
+      else doors.set(name, connector.baseUrl);
+    }
+
+    // The schedule asks again when it gets this answer, so a Night waits for whatever is under way.
+    const busy = whatIsUnderWay();
+    if (busy) return html(notice(busy), 503);
+
+    const plan = planNight({ tasks, arms, runs: records.runs(), budget });
+    const date = today();
+    const id = records.beginNight({ date, budget, plan });
+    if (missing) records.endNight(id, { state: "incomplete", note: missing });
+    else void carryOutNight({ id, date, budget, plan }, tasks, arms, doors);
+    return Response.redirect("/", 303);
+  }
+
+  async function carryOutNight(night: Pick<Night, "id" | "date" | "budget" | "plan">, tasks: Task[], arms: Arm[], doors: Doors) {
+    let end: Pick<Night, "state" | "note">;
+    try {
+      end = { state: "finished", note: await makeRuns(night, tasks, arms, doors) };
+    } catch (error) {
+      end = { state: "incomplete", note: error instanceof Error ? error.message : String(error) };
+    }
+    const trouble = (error: unknown) => console.error("Closing the Night:", error);
+    await cage.stayAwake(CLOSING_SECONDS).catch(trouble);
+    if (jobs.signal.aborted) return;
+    records.endNight(night.id, end);
+    await options.checkpointPerch().catch(trouble);
+  }
+
+  /** Makes a Night's Runs one after another, and says why if it left any out. */
+  async function makeRuns({ id, date, budget, plan }: Pick<Night, "id" | "date" | "budget" | "plan">, tasks: Task[], arms: Arm[], doors: Doors) {
+    if (plan.length === 0) return "Not one task fits this budget.";
+    for (const [i, planned] of plan.entries()) {
+      if (!stillFits(plan.slice(i), arms, records.runs(), { id, budget })) return "The rest no longer fit the budget.";
+      const task = tasks.find((t) => t.id === planned.task)!;
+      const arm = arms.find((a) => a.id === planned.arm)!;
+      await makeRun(task, arm, doors, { date, night: id });
+      if (jobs.signal.aborted) return null;
+    }
+    return null;
+  }
+
+  /** There is one Cage, so Nights, Runs, builds and proofs go one at a time. */
   function whatIsUnderWay() {
     const oneAtATime = "There is one computer to run on, so they go one at a time.";
+    if (records.nights().some(({ state }) => state === "running")) return `A night's runs are under way. ${oneAtATime}`;
     if (records.runs().some((run) => run.outcome === null)) return `A run is already under way. ${oneAtATime}`;
     const building = records.repositories().find(({ state }) => state === "building");
     if (building) return `The Cage is being built for ${building.name}. ${oneAtATime}`;
     const proving = records.proofs().find(({ state }) => state === "proving");
     return proving ? `“${proving.task.title}” is being proven. ${oneAtATime}` : null;
-  }
-
-  async function carryOut(id: number, run: Omit<RunPlan, keyof JobPlan>) {
-    const finished = await attempt({ ...jobs, ...run });
-    // A stopped Perch has closed its records; the Run is filed when it starts again.
-    if (!jobs.signal.aborted) records.finish(id, finished);
   }
 
   async function buildNow(request: Request) {
@@ -175,17 +242,19 @@ export function startPerch(options: PerchOptions): Perch {
     const tasks = records.tasks();
     const arms = records.arms();
     const runs = records.runs();
+    const budget = options.nightlyBudget;
+    const plan = planNight({ tasks, arms, runs, budget });
     const found = verdict({
       // No drill is recorded yet, so none of these is one.
-      runs: runs.map((run) => ({ ...run, night: nightOf(run), drill: false })),
+      runs: runs.map((run) => ({ ...run, night: run.date, drill: false })),
       backfill: [],
       arms,
       tasks,
-      // Each Arm attempts every Task once a Night.
-      runsPerNight: tasks.length,
+      // Each Arm attempts each Task of the plan once.
+      runsPerNight: plan.length / arms.length,
     });
     const owner = controls ? { repositories: records.repositories(), proofs: records.proofs() } : null;
-    return html(page({ tasks, arms, runs, verdict: found, nightlyBudget: options.nightlyBudget, owner }));
+    return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight: plan.length / arms.length, owner }));
   }
 
   function showRun(id: string) {
@@ -225,6 +294,7 @@ export function startPerch(options: PerchOptions): Perch {
       ...shared,
       "/": { GET: () => showPage(true) },
       "/runs": { POST: runNow },
+      "/nights": { POST: startNight },
       "/tasks": { POST: makeTask },
       "/candidates": { GET: showCandidates },
       "/repositories": { POST: buildNow },

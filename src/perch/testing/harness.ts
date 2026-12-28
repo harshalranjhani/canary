@@ -1,4 +1,4 @@
-import { afterEach, setSystemTime } from "bun:test";
+import { afterEach, expect, setSystemTime } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,6 +97,8 @@ export type Setup = {
   tasks?: WrittenTask[];
   arms?: Arm[];
   nightlyBudget?: number;
+  /** Where the Owner is. */
+  timeZone?: string;
   waitSeconds?: number;
 };
 
@@ -112,9 +114,12 @@ export function perchWith({
   tasks = [GREET],
   arms = [CURRENT],
   nightlyBudget = 5,
+  timeZone = "UTC",
   waitSeconds,
 }: Setup) {
   const asked: string[] = [];
+  /** When the Perch itself was checkpointed. */
+  const checkpoints: string[] = [];
   const cage = new FakeCage(script);
   const perch = startPerch({
     cage: other ?? cage,
@@ -124,13 +129,15 @@ export function perchWith({
     tasks,
     arms,
     nightlyBudget,
+    timeZone,
+    checkpointPerch: async () => void checkpoints.push(new Date().toISOString()),
     pagePort: 0,
     ownerPort: 0,
     pollMs: 1,
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, asked, browser: new Browser(perch) };
+  return { cage, perch, asked, checkpoints, browser: new Browser(perch) };
 }
 
 const OURS = /<ol class="troubles">.*?<\/ol>/s;
@@ -159,7 +166,7 @@ class Browser {
   async rows(id: "evidence" | "compared" | "how") {
     const { html } = await this.section(id);
     return [...html.matchAll(/<tr.*?<\/tr>/gs)].map(([row]) =>
-      [...row.matchAll(/<t([hd])\b.*?<\/t\1>/gs)].map(([cell]) => readable(cell.replace(/<a class="run (\w+)"/g, "$1<a")).trim()),
+      [...row.matchAll(/<t([hd])\b.*?<\/t\1>/gs)].map(([cell]) => readable(cell.replace(/<(a|span) class="run (\w+)"/g, "$2<$1")).trim()),
     );
   }
 
@@ -172,6 +179,32 @@ class Browser {
     for (const [, name, value] of form[2]!.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)"/g))
       fields.append(name!, value!);
     return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: fields });
+  }
+
+  /** Asks for a Night, as the schedule does. */
+  async askForNight() {
+    return fetch(new URL("/nights", this.perch.owner), { method: "POST", redirect: "manual" });
+  }
+
+  /** Has a Night happen on a date, and waits for its end. */
+  async nightOn(date: string) {
+    setSystemTime(new Date(`${date}T02:30:00Z`));
+    expect((await this.askForNight()).status).toBe(303);
+    return this.nightOver();
+  }
+
+  /** Waits until no Night is under way, and gives what the page says of the last one. */
+  async nightOver() {
+    for (let i = 0; i < 1000; i++) {
+      const said = await this.lastNight();
+      if (!said.includes("Under way")) return said;
+      await Bun.sleep(2);
+    }
+    throw new Error("the Night never ended");
+  }
+
+  async lastNight() {
+    return readable((await this.home()).match(/<p id="last-night">.*?<\/p>/s)?.[0] ?? "").trim();
   }
 
   /** Has one Run made on a date, and waits for it to end. */

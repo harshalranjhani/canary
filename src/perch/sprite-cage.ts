@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { Cage, Job, JobResult } from "./cage.ts";
+import type { Cage, JobResult } from "./cage.ts";
+import { spriteEnv } from "./sprite-env.ts";
 
 // Limits measured on real Sprites on 28 December 2026 (spec.md, item 2).
 const ARGUMENT_BYTES = 8000; // 16,000 in one argument is refused
@@ -67,17 +68,6 @@ export function spriteCage(sprite: string): Cage {
       return JSON.parse(Buffer.from(Bun.gunzipSync(Buffer.from(packed, "base64"))).toString()) as JobResult;
     },
   };
-}
-
-async function spriteEnv(...args: string[]) {
-  const child = Bun.spawn(["sprite-env", ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (exit !== 0 || stdout.includes('"type":"error"')) throw new Error((stderr || stdout).trim());
-  return stdout;
 }
 
 function hold(seconds: number) {

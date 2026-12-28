@@ -43,6 +43,8 @@ export type RunPlan = JobPlan & {
   name: string;
 };
 
+/** Longer than waking the Cage and restoring it can take. */
+const RESTORING_SECONDS = 5 * 60;
 /** Longer than asking Canary's own agent once can take. */
 const THINKING_SECONDS = 3 * 60;
 
@@ -61,6 +63,7 @@ export async function attempt(run: RunPlan): Promise<Finished> {
     testOutput: "",
   };
   try {
+    await cage.stayAwake(RESTORING_SECONDS);
     await cage.restore(run.checkpoint);
 
     const { outputs } = await doJob(run, await agentJob(run));

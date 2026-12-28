@@ -188,7 +188,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 | tasks | Commit, parent, request (original and tidied), test command, checkpoint |
 | proofs | Per Task made from a commit: state, what was found, what the tests printed, and the Task's files once proven |
 | arms | Agent, version, model, Door, pinned upstream if the Door is a router, settings, kind |
-| nights | When, budget, which Runs were planned |
+| nights | When, budget, which Runs were planned, whether it finished |
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported, whether it was a drill |
 | artifacts | Per Run: transcript, diff, test output |
 | verdicts | Per Night and Arm: rates, the comparison, the state, why |
