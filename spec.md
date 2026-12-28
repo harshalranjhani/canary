@@ -576,7 +576,7 @@ None of these has been proven unless its entry says so. Any one failing changes 
 5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
 7. **Deepgram text-to-speech through its connector.**
-8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
+8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated. **The proving half is proven, 28 December 2026** (ticket 08): on real Sprites, one commit of `paste` was proven and one rejected because its tests pass without the fix. A real agent has not attempted such a task yet.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install. **Proven on 28 December 2026**; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
 11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. **Proven on 28 December 2026** for StepFun at 8-bit, both snapshots. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
@@ -853,6 +853,8 @@ The demo needs the Owner's own public repositories, so every transcript and diff
 | `alfred-workflows` and `paste` together | | 19 |
 
 **`alfred-workflows` can't be used as it is** (found on 28 December, ticket 09). Three of its four test scripts run a macOS program (`Exec format error` on Linux); only `alfred-pr-review` passes. `paste` builds in the cage: `go mod download`, then `go test ./...`, which takes about 30 seconds. So start with `paste`, and expect to need a second repository.
+
+**`paste` has no candidates under the size limits** (found on 28 December, ticket 08): of its 16 commits, 14 are too big, one is the first and one changed no tests. The proof itself works on it: `5b27f2b` (10 files, 250 lines outside tests) failed 3 of 3 without the fix and passed 3 of 3 with it, in 130 s for all six. So the demo needs another repository, or larger limits.
 
 That is thin for ten proven tasks from one repository. The first plan was `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
 
