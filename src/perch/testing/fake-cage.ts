@@ -58,7 +58,7 @@ export class FakeCage implements Cage {
   }
 }
 
-type Response = { provider?: string; model?: string; in?: number; cached?: number; out?: number; cost?: number };
+type Response = { provider?: string; model?: string; in?: number; cached?: number; out?: number; cost?: number; stop?: string };
 
 /** Claude Code's stream, in the shape ticket 04 recorded from the real one. */
 export function stream(responses: Response[], ending: object = {}): string {
@@ -75,6 +75,7 @@ export function stream(responses: Response[], ending: object = {}): string {
       type: "stream_event",
       event: {
         type: "message_delta",
+        delta: { stop_reason: r.stop ?? "tool_use" },
         usage: {
           input_tokens: r.in ?? 0,
           cache_read_input_tokens: r.cached ?? 0,

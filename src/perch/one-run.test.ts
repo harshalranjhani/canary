@@ -160,7 +160,8 @@ test("a Run cut off by a restart is shown as Canary's own failure, and the next 
   expect(square!.state).toBe("ours");
   expect((await browser.open(square!.href)).text).toContain("The Perch restarted during this run");
   await browser.askForRun();
-  expect((await browser.settled())[1]!.state).toBe("passed");
+  await browser.settled();
+  expect((await browser.squares("grid")).map(({ state }) => state)).toEqual(["passed"]);
 });
 
 test("only one Run happens at a time, since there is one Cage", async () => {

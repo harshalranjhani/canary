@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { candidatesPage, notice, page, runPage } from "../page/page.ts";
-import { CURRENT, type Arm } from "./arms.ts";
+import { CURRENT } from "./arms.ts";
 import type { Cage } from "./cage.ts";
 import { BuildError, buildCage } from "./build.ts";
 import { findCandidates } from "./candidates.ts";
@@ -8,7 +8,7 @@ import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
 import { Records } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
-import { attempt } from "./runner.ts";
+import { attempt, type JobPlan, type RunPlan } from "./runner.ts";
 import type { Task } from "./tasks.ts";
 
 export type PerchOptions = {
@@ -53,6 +53,8 @@ export function startPerch(options: PerchOptions): Perch {
 
     const door = await connect(arm.door);
     if (door instanceof Response) return door;
+    const ownDoor = await connect(OWN_AGENT.door);
+    if (ownDoor instanceof Response) return ownDoor;
 
     const checkpoint = task.repository ? records.repository(task.repository)?.built?.checkpoint : options.checkpoint;
     if (!checkpoint) return html(notice(`The Cage hasn't been built for ${task.repository} yet.`), 409);
@@ -60,7 +62,8 @@ export function startPerch(options: PerchOptions): Perch {
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), 409);
 
-    void carryOut(records.begin(task.id, arm.id), task, arm, door.baseUrl, checkpoint);
+    const id = records.begin(task.id, arm.id);
+    void carryOut(id, { task, arm, baseUrl: door.baseUrl, modelUrl: ownDoor.baseUrl, checkpoint, name: `run-${id}` });
     return Response.redirect("/", 303);
   }
 
@@ -72,10 +75,10 @@ export function startPerch(options: PerchOptions): Perch {
     return building ? `The Cage is being built for ${building.name}. ${oneAtATime}` : null;
   }
 
-  async function carryOut(id: number, task: Task, arm: Arm, baseUrl: string, checkpoint: string) {
+  async function carryOut(id: number, run: Omit<RunPlan, keyof JobPlan>) {
     const { cage, pollMs, waitSeconds } = options;
     const { signal } = stopping;
-    const finished = await attempt({ cage, checkpoint, pollMs, waitSeconds, signal, task, arm, baseUrl, name: `run-${id}` });
+    const finished = await attempt({ cage, pollMs, waitSeconds, signal, ...run });
     // A stopped Perch has closed its records; the Run is filed when it starts again.
     if (!signal.aborted) records.finish(id, finished);
   }

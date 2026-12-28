@@ -39,6 +39,12 @@ h2 .run { width: 1rem; height: 1rem; vertical-align: -0.1rem; }
 .run.ours { border-color: var(--faint); background: repeating-linear-gradient(45deg, var(--line) 0 3px, transparent 3px 6px); }
 .run.running { border: 1px dashed var(--faint); }
 
+.troubles { margin: 0; padding: 0; list-style: none; }
+.troubles li { display: flex; gap: 0.75rem; border-top: 1px solid var(--line); padding: 0.75rem 0; overflow-wrap: anywhere; }
+.troubles li > .run { flex: none; }
+.troubles li > div { min-width: 0; }
+.troubles p { margin: 0.125rem 0 0; color: var(--faint); }
+
 .ask { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
 .ask input { display: block; width: 18rem; max-width: 100%; }
 .candidates { margin: 0; padding: 0; list-style: none; }

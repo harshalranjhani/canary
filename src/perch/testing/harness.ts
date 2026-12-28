@@ -79,7 +79,7 @@ export type Setup = {
   /** The repository GitHub has. */
   repository?: Repository;
   github?: Connected["github"];
-  /** The commands Canary's own agent proposes, one pair for each time it is asked. */
+  /** What Canary's own agent answers, one for each time it is asked. */
   proposals?: object[];
   /** The upstream that answers Canary's own agent. */
   upstream?: string;
@@ -114,6 +114,8 @@ export function perchWith({
   cleanups.push(() => perch.stop());
   return { cage, perch, asked, browser: new Browser(perch) };
 }
+
+const OURS = /<ol class="troubles">.*?<\/ol>/s;
 
 /** What the page shows, read the way a person would: squares, and what opens from them. */
 class Browser {
@@ -169,12 +171,23 @@ class Browser {
     return (await fetch(new URL(`/repositories/${repository}/canary.yml`, this.perch.owner))).text();
   }
 
-  async squares() {
-    const html = await this.home();
+  /** Every square on the page, or only those of the grid or of Canary's own trouble. */
+  async squares(where?: "grid" | "ours") {
+    const page = await this.home();
+    const html = where === "grid" ? page.replace(OURS, "") : where === "ours" ? (page.match(OURS)?.[0] ?? "") : page;
     return [...html.matchAll(/<a class="run ([a-z]+)" href="([^"]+)"/g)].map(([, state, href]) => ({
       state: state!,
       href: href!,
     }));
+  }
+
+  /** What the page says went wrong on Canary's own side. */
+  async ownTroubles() {
+    return readable((await this.home()).match(OURS)?.[0] ?? "");
+  }
+
+  async passRate() {
+    return readable(await this.home()).match(/\d+ of \d+ runs? passed/)?.[0] ?? "";
   }
 
   /** Waits until no square is still running, as page.js does. */

@@ -1,6 +1,7 @@
 import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
+import type { Cause } from "../perch/cause.ts";
 import type { Artifacts, Repository, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 
@@ -52,10 +53,11 @@ type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; repositories: Reposit
 /** The page. The Owner's copy also has the repositories, and the controls. */
 export function page({ tasks, arms, runs, repositories }: Evidence) {
   const controls = repositories !== false;
+  const ours = runs.filter(isOurs);
   const row = (task: Task, arm: Arm) => html`
 <tr>
 <th scope="row">${task.title}</th>
-<td><div class="squares">${runs.filter((run) => run.task === task.id && run.arm === arm.id).map(square)}</div></td>
+<td><div class="squares">${runs.filter((run) => run.task === task.id && run.arm === arm.id && !isOurs(run)).map(square)}</div></td>
 ${controls && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}
 </tr>`;
   return shell(
@@ -68,9 +70,12 @@ ${controls && html`<td><form method="post" action="/runs"><input type="hidden" n
 ${runs.length === 0 && html`<p>No runs yet.</p>`}
 ${arms.map((arm) => html`
 <table>
-<caption>${describe(arm)}</caption>
+<caption>${describe(arm)}${passRate(runs.filter((run) => run.arm === arm.id))}</caption>
 <tbody>${tasks.map((task) => row(task, arm))}</tbody>
 </table>`)}
+${ours.length > 0 && html`<h3>Canary's own trouble</h3>
+<p>These runs failed because of the computer, the network or the connection to the model, not the agent. They aren't counted.</p>
+<ol class="troubles">${ours.map((run) => oursItem(run, tasks, arms))}</ol>`}
 </section>
 ${controls && html`<section>
 <h2>Find tasks in a repository</h2>
@@ -144,23 +149,46 @@ ${built && html`${state !== "built" && html`<p>Its runs still start from the las
 </article>`;
 }
 
-function square(run: Run) {
-  return html`<a class="run ${look(run)}" href="/runs/${run.id}" aria-label="Run ${run.id}: ${look(run)}" title="${look(run)}, ${when(run)}"></a>`;
+function passRate(runs: Run[]) {
+  const scored = runs.filter((run) => run.outcome && !isOurs(run));
+  const passed = scored.filter((run) => run.outcome === "passed").length;
+  return scored.length > 0 && html`<br>${passed} of ${scored.length} ${scored.length === 1 ? "run" : "runs"} passed`;
 }
 
-const look = (run: Run) => run.cause ?? run.outcome ?? "running";
+function oursItem(run: Run, tasks: Task[], arms: Arm[]) {
+  const task = tasks.find(({ id }) => id === run.task)!;
+  const arm = arms.find(({ id }) => id === run.arm)!;
+  return html`<li>${square(run)}<div>${task.title}: ${run.note}<p>${describe(arm)} · ${when(run)}</p></div></li>`;
+}
+
+function square(run: Run) {
+  return html`<a class="run ${look(run)}" href="/runs/${run.id}" aria-label="Run ${run.id}: ${ending(run)}" title="${ending(run)}, ${when(run)}"></a>`;
+}
+
+const isOurs = (run: Run) => run.cause === "ours";
+const look = (run: Run) => (isOurs(run) ? "ours" : run.outcome ?? "running");
+const ending = (run: Run) => (run.cause && !isOurs(run) ? `${run.outcome}, ${run.cause}` : look(run));
 const when = (run: Run) => run.startedAt.slice(0, 16).replace("T", " ") + " UTC";
+
+const WHY: Record<Cause, string> = {
+  refused: "The agent declined the task.",
+  "gave up": "The agent stopped without changing anything.",
+  "wrong fix": "The agent changed code, and the task's own tests still fail.",
+  "broke something": "The task's own tests pass, and tests that passed before now fail.",
+  "ran out": "The agent didn't finish.",
+  ours: "This run is Canary's own trouble, not the agent's, so it isn't counted.",
+};
 
 type Opened = { run: Run; task: Task; arm: Arm; artifacts: Artifacts | null };
 
 export function runPage({ run, task, arm, artifacts }: Opened) {
   return shell(
-    `${task.title}: ${look(run)}`,
+    `${task.title}: ${ending(run)}`,
     html`<main><p class="back"><a href="/">Back to the page</a></p>
 <article>
-<h2><span class="run ${look(run)}"></span> ${task.title}: ${look(run)}</h2>
+<h2><span class="run ${look(run)}"></span> ${task.title}: ${ending(run)}</h2>
 <p>${describe(arm)}<br>${when(run)}</p>
-${run.cause === "ours" && html`<p>This run is Canary's own trouble, not the agent's. ${run.note}</p>`}
+${run.cause && html`<p>${WHY[run.cause]} ${run.note}</p>`}
 ${artifacts && numbers(run)}
 <h3>Request</h3>
 <p class="request">${task.request}</p>

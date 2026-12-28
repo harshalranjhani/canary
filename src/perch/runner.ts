@@ -2,13 +2,15 @@ import { join } from "node:path";
 import { readAgentStream, type AgentStream, type Numbers } from "./agent-stream.ts";
 import type { Arm } from "./arms.ts";
 import type { Cage, Job, JobResult } from "./cage.ts";
+import { readCause, type Cause } from "./cause.ts";
+import { ask } from "./own-agent.ts";
 import type { Files, Task } from "./tasks.ts";
 
 export type Finished = {
   outcome: "passed" | "failed";
-  /** "ours" when Canary's own environment failed, so the Run says nothing about the Arm. */
-  cause: "ours" | null;
-  /** Why, when the cause is ours. */
+  /** Null only when the Run passed. */
+  cause: Cause | null;
+  /** What there is to add to the cause. */
   note: string | null;
   numbers: Numbers;
   seconds: number | null;
@@ -34,12 +36,16 @@ export type RunPlan = JobPlan & {
   arm: Arm;
   /** Where the Arm's Door is, as seen from a Sprite. */
   baseUrl: string;
+  /** Where Canary's own agent reaches its model. */
+  modelUrl: string;
   /** Names this Run's jobs in the Cage. */
   name: string;
 };
 
 /** For each of the two test commands. Code that hangs its tests has failed them. */
 export const TESTS_SECONDS = 5 * 60;
+/** Longer than asking Canary's own agent once can take. */
+const THINKING_SECONDS = 3 * 60;
 const scripts = join(import.meta.dir, "../cage");
 
 /** One Arm attempts one Task once, in a Cage restored for it. */
@@ -66,15 +72,25 @@ export async function attempt(run: RunPlan): Promise<Finished> {
     finished.seconds = outputs.seconds ? Number(outputs.seconds) : null;
     finished.diff = outputs.diff ?? "";
     checkWhoAnswered(said, arm, outputs);
+    const limit = limitReached(said, arm, outputs);
+    if (!said.ended && !limit) throw new Error(`The agent broke off before it was done. ${howItEnded(outputs)}`);
 
     const check = (await doJob(run, await checkJob(run))).outputs;
     finished.testOutput = [
       section(targetCheck(task), check, "target"),
       section(beforeCheck(task), check, "before"),
     ].join("\n");
-    if (!check["target-exit"] || !check["before-exit"]) throw new Error("The tests never ran.");
-    if (check["target-exit"].trim() === "0" && check["before-exit"].trim() === "0") finished.outcome = "passed";
-    return finished;
+    const targetExit = check["target-exit"]?.trim();
+    const beforeExit = check["before-exit"]?.trim();
+    if (!targetExit || !beforeExit) throw new Error("The tests never ran.");
+    if (targetExit === "0" && beforeExit === "0") return { ...finished, outcome: "passed" };
+
+    const { diff, transcript } = finished;
+    const askOwnAgent = async (question: string) => {
+      await cage.stayAwake(THINKING_SECONDS);
+      return ask(run.modelUrl, question, run.signal);
+    };
+    return { ...finished, ...(await readCause({ task, limit, diff, transcript, targetExit, beforeExit }, askOwnAgent)) };
   } catch (error) {
     return { ...finished, cause: "ours", note: error instanceof Error ? error.message : String(error) };
   }
@@ -83,10 +99,7 @@ export async function attempt(run: RunPlan): Promise<Finished> {
 /** A Run counts only if its Arm made it: that agent, that model, and that upstream for every answer. */
 function checkWhoAnswered({ numbers, version, refused }: AgentStream, arm: Arm, outputs: JobResult["outputs"]) {
   if (refused) throw new Error(`${arm.door} refused the request (${refused}).`);
-  if (numbers.models.length === 0) {
-    const ending = `It ended with ${outputs.exit?.trim() || "no status"}: ${outputs.errors?.trim() || "no message"}`;
-    throw new Error(`The agent never reached the model. ${ending}`);
-  }
+  if (numbers.models.length === 0) throw new Error(`The agent never reached the model. ${howItEnded(outputs)}`);
   if (version !== arm.version) throw new Error(`${arm.agent} ${version} ran; the page says ${arm.version}.`);
   for (const [answered, wanted] of [
     [numbers.upstreams, arm.upstream.name],
@@ -95,6 +108,19 @@ function checkWhoAnswered({ numbers, version, refused }: AgentStream, arm: Arm, 
     if (answered.some((name) => name !== wanted))
       throw new Error(`${answered.join(", ")} answered; only ${wanted} should have.`);
   }
+}
+
+/** The limit that stopped the agent, in words, if one did. */
+function limitReached({ outOfTurns }: AgentStream, { settings }: Arm, { exit, seconds }: JobResult["outputs"]) {
+  if (outOfTurns) return `${settings.maxTurns} turns`;
+  // `timeout` answers 137 when it had to kill the agent, and so does an agent killed for its memory, but sooner.
+  const status = exit?.trim();
+  const outOfTime = status === "124" || (status === "137" && Number(seconds) >= settings.seconds);
+  return outOfTime ? `${settings.seconds / 60} minutes` : null;
+}
+
+function howItEnded({ exit, errors }: JobResult["outputs"]) {
+  return `It ended with ${exit?.trim() || "no status"}: ${errors?.trim() || "no message"}`;
 }
 
 async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
