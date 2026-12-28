@@ -318,7 +318,7 @@ Fly's site also lists a **Codex (ChatGPT subscription)** connector, but it was n
 
 So version one measures API doors, OpenRouter by default, and says which on the page. A subscription lane may behave differently from the API. If the Codex subscription connector appears, it becomes an arm.
 
-No connector was connected on the account on 27 December. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix or by labels; with both left empty it reaches no Sprite. Canary's Sprites are all named `canary-…`, so the prefix `canary-` covers them.
+No connector was connected on the account on 27 December. On 28 December the Owner connected GitHub and OpenRouter; Deepgram is skipped for now, so the canary has no Song until it is connected. Neither connection has been checked from a Sprite yet. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix or by labels; with both left empty it reaches no Sprite. Canary's Sprites are all named `canary-…`, so the prefix `canary-` covers them.
 
 ### The coding agents
 

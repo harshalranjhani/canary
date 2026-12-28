@@ -4,12 +4,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-human
+**Status:** done
 
-- [ ] GitHub is connected with access to the repositories Canary will read
-- [ ] OpenRouter is connected (the default Door for every Arm and for Canary's own agent)
-- [ ] The OpenRouter key is one made for Canary, with a spending limit of $3 set on the key itself
-- [ ] Each connector's Sprite access is the name prefix `canary-`, with labels left empty
-- [ ] Deepgram is connected, or the Owner has decided to ship without the Song
-- [ ] A Sprite in the organisation lists all of them as connected
-- [ ] spec.md records which connectors are connected and on what date
+Marked done on 28 December 2026 on the Owner's word that GitHub and OpenRouter are connected. Nothing has been checked from a Sprite: tickets 04 and 05 are the first to use the connectors and will show whether they reach a Sprite named `canary-…`. Deepgram is skipped for now, so ticket 19 waits for the Owner.
+
+- [x] GitHub is connected with access to the repositories Canary will read
+- [x] OpenRouter is connected (the default Door for every Arm and for Canary's own agent)
+- [ ] The OpenRouter key is one made for Canary, with a spending limit of $3 set on the key itself (not confirmed by the Owner)
+- [ ] Each connector's Sprite access is the name prefix `canary-`, with labels left empty (not confirmed; tickets 04 and 05 will show it)
+- [x] Deepgram is connected, or the Owner has decided to ship without the Song (skipped for now)
+- [ ] A Sprite in the organisation lists all of them as connected (left to tickets 04 and 05)
+- [x] spec.md records which connectors are connected and on what date

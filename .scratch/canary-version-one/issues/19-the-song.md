@@ -4,7 +4,9 @@
 
 **Blocked by:** 01 (Connect the connectors), 12 (The verdict)
 
-**Status:** ready-for-agent
+**Status:** needs-human
+
+Deepgram is not connected (the Owner skipped it on 28 December). Set this back to ready-for-agent once it is connected with the name prefix `canary-`.
 
 - [ ] Text-to-speech through the Deepgram connector is shown working, and spec.md's item 7 is marked proven or failed
 - [ ] After each Night a Song is made from the verdict's sentence and the main figures, and kept
