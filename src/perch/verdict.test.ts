@@ -16,7 +16,7 @@ const ENDINGS: Record<string, Pick<JudgedRun, "outcome" | "cause" | "drill">> = 
 };
 
 /** Runs by Task, a letter each: passed, failed, ours, drill (failed), or still running. */
-type Endings = { alpha?: string; beta?: string; gamma?: string };
+type Endings = { alpha?: string; beta?: string; gamma?: string; retired?: string };
 
 const runs = (endings: Endings, arm = "current") =>
   Object.entries(endings).flatMap(([task, letters]) => [...letters].map((letter) => ({ task, arm, ...ENDINGS[letter]! })));
@@ -198,6 +198,34 @@ const cases: [what: string, given: Given, state: string, sentence: string][] = [
     { arms: [OLDER], backfill: runs({ alpha: some(20, 0) }), runs: nights(1, 7, { alpha: "f" }) },
     "Asleep",
     "No runs to judge yet",
+  ],
+  [
+    "the very first Night is in",
+    { runs: nights(1, 1, { alpha: "p" }) },
+    "Asleep",
+    "No verdict yet: 1 of the first 7 nights is in, and later nights are compared with those",
+  ],
+  [
+    "one Arm has only a backfill and the other is still gathering its first seven Nights",
+    { arms: [CURRENT, OLDER], backfill: runs({ alpha: "pp" }), runs: nights(1, 3, { alpha: "p" }, "older") },
+    "Asleep",
+    "No verdict yet: 3 of the first 7 nights are in, and later nights are compared with those",
+  ],
+  [
+    "one Arm has not changed and there is nothing to judge the other by",
+    {
+      arms: [CURRENT, OLDER],
+      backfill: runs({ alpha: "pp" }),
+      runs: [...nights(1, 3, { alpha: "p" }), ...nights(1, 3, { alpha: "p" }, "older")],
+    },
+    "Singing",
+    `No change in 3 nights across 1 task; no verdict yet on ${OLDER_NAMED}`,
+  ],
+  [
+    "a flipped Task is no longer in use, so it has no title",
+    { backfill: runs({ retired: "pp", alpha: "f" }), runs: nights(1, 2, { retired: "f", alpha: "p" }) },
+    "Singing",
+    'No overall change in 2 nights across 2 tasks, but "retired" always passed before and now always fails',
   ],
 ];
 

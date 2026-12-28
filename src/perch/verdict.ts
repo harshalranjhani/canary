@@ -4,7 +4,7 @@ import type { Task } from "./tasks.ts";
 
 /** What a verdict needs to know of a Run that belongs to no Night. */
 export type BackfillRun = Pick<Run, "task" | "arm" | "outcome" | "cause"> & { drill: boolean };
-/** The same, with when its Night began as an ISO date or time: one value for every Run of a Night. */
+/** The same, with the date its Night began where the Owner is, as in "2026-12-30". */
 export type JudgedRun = BackfillRun & { night: string };
 
 export type Evidence = {
@@ -40,34 +40,38 @@ const RUNS_TO_CONFIRM = 80;
 export function verdict(evidence: Evidence): Verdict {
   const comparisons = compareAll(evidence);
   return {
-    ...judge(comparisons, evidence),
+    ...decide(comparisons, evidence),
     flipped: comparisons.flatMap((c) => c.flipped.map((task) => ({ arm: c.arm.id, task }))),
     nightsToConfirm: evidence.runsPerNight > 0 ? Math.ceil(RUNS_TO_CONFIRM / evidence.runsPerNight) : null,
   };
 }
 
-function judge(comparisons: Comparison[], evidence: Evidence): Pick<Verdict, "state" | "sentence"> {
+function decide(comparisons: Comparison[], evidence: Evidence): Pick<Verdict, "state" | "sentence"> {
   if (comparisons.length === 0) return { state: "Asleep", sentence: whyAsleep(evidence) };
 
   // With one Arm there is nobody else to mean; with more, each clause names its own.
   const name = (c: Comparison) => (evidence.arms.length > 1 ? describe(c.arm) : null);
+  const title = (id: string) => evidence.tasks.find((task) => task.id === id)?.title ?? id;
   const told = (change: Comparison["change"]) =>
     comparisons.filter((c) => c.change === change).map((c) => tellChange(c, name(c)));
   const drops = told("dropped");
   const rises = told("improved");
   const flips = comparisons
     .filter((c) => c.flipped.length > 0)
-    .map((c) => tellFlipped(evidence.tasks.filter((task) => c.flipped.includes(task.id)), name(c)));
+    .map((c) => tellFlipped(c.flipped.map(title), name(c)));
+  const unjudged = evidence.arms.filter((arm) => !comparisons.some((c) => c.arm === arm)).map(describe);
+  const rest = unjudged.length ? `; no verdict yet on ${list(unjudged)}` : "";
 
   if (drops.length) {
     const found = [...drops, ...flips, ...rises].join("; ");
-    return { state: "Quiet", sentence: `Quiet since ${day(quietSince(evidence))}: ${found}` };
+    return { state: "Quiet", sentence: `Quiet since ${day(quietSince(evidence))}: ${found}${rest}` };
   }
   const recent = comparisons.flatMap((c) => c.recentRuns);
   const tasks = new Set(recent.map((run) => run.task)).size;
   const scope = `in ${count(nightsOf(recent).length, "night")} across ${count(tasks, "task")}`;
   const overall = rises.length ? capital(rises.join("; ")) : flips.length ? "No overall change" : "No change";
-  return { state: "Singing", sentence: `${overall} ${scope}${flips.length ? `, but ${flips.join("; ")}` : ""}` };
+  const but = flips.length ? `, but ${flips.join("; ")}` : "";
+  return { state: "Singing", sentence: `${overall} ${scope}${but}${rest}` };
 }
 
 /** Each Arm that has Runs to judge, its last Nights beside its own Baseline. */
@@ -93,6 +97,7 @@ function split(arm: Arm, { runs, backfill, arms }: Evidence) {
   const firstNights = filled.length ? [] : nightsOf(own).slice(0, BASELINE_NIGHTS);
   return {
     firstNights,
+    baselineIsIn: filled.length > 0 || firstNights.length === BASELINE_NIGHTS,
     baselineRuns: filled.length ? filled : own.filter((run) => firstNights.includes(run.night)),
     recentRuns: own.filter((run) => lastNights.includes(run.night) && !firstNights.includes(run.night)),
   };
@@ -158,25 +163,27 @@ function quietSince(evidence: Evidence) {
 }
 
 function whyAsleep(evidence: Evidence) {
-  const splits = evidence.arms.map((arm) => split(arm, evidence));
-  if (splits.every((s) => s.baselineRuns.length === 0)) return "No runs to judge yet";
-  const nights = Math.max(...splits.map((s) => s.firstNights.length));
-  if (nights === BASELINE_NIGHTS || splits.some((s) => s.baselineRuns.length > 0 && s.firstNights.length === 0))
+  const begun = evidence.arms.map((arm) => split(arm, evidence)).filter((s) => s.baselineRuns.length > 0);
+  if (begun.length === 0) return "No runs to judge yet";
+  const gathering = begun.filter((s) => !s.baselineIsIn).map((s) => s.firstNights.length);
+  if (gathering.length === 0)
     return "No verdict yet: the baseline is in, but no recent night has a run to compare with it";
-  return `No verdict yet: ${nights} of the first ${BASELINE_NIGHTS} nights are in, and later nights are compared with those`;
+  const nights = Math.max(...gathering);
+  return `No verdict yet: ${nights} of the first ${BASELINE_NIGHTS} nights ${nights === 1 ? "is" : "are"} in, and later nights are compared with those`;
 }
 
 function tellChange({ baseline, recent, change }: Comparison, name: string | null) {
   return `the pass rate ${name ? `of ${name} ` : ""}${change === "dropped" ? "fell" : "rose"} from ${percent(baseline)} to ${percent(recent)}`;
 }
 
-function tellFlipped(tasks: Evidence["tasks"], name: string | null) {
-  const titles = new Intl.ListFormat("en-GB").format(tasks.map((task) => `"${task.title}"`));
-  return `${titles} always passed before and now always ${tasks.length === 1 ? "fails" : "fail"}${name ? ` with ${name}` : ""}`;
+function tellFlipped(titles: string[], name: string | null) {
+  const fail = titles.length === 1 ? "fails" : "fail";
+  return `${list(titles.map((title) => `"${title}"`))} always passed before and now always ${fail}${name ? ` with ${name}` : ""}`;
 }
 
+const list = (things: string[]) => new Intl.ListFormat("en-GB").format(things);
 const percent = ({ passed, runs }: Tally) => `${Math.round((100 * passed) / runs)}%`;
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 const day = (night: string) =>
-  new Date(night.slice(0, 10)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  new Date(night).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
