@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Cage, Job, JobResult } from "./cage.ts";
 
-// Measured on real Sprites, 28 December 2026 (spec.md, item 2).
+// Limits measured on real Sprites on 28 December 2026 (spec.md, item 2).
 const ARGUMENT_BYTES = 8000; // 16,000 in one argument is refused
 const ARGUMENTS = 10;
 const READ_BYTES = 250_000; // 900,000 bytes of output broke the bridge

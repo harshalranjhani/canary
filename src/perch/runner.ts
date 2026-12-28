@@ -17,7 +17,8 @@ export type Finished = {
   testOutput: string;
 };
 
-export type Attempt = {
+/** What a Run is made of. */
+export type RunPlan = {
   cage: Cage;
   checkpoint: string;
   task: Task;
@@ -33,11 +34,12 @@ export type Attempt = {
   signal: AbortSignal;
 };
 
-const CHECK_SECONDS = 10 * 60;
+/** For each of the two test commands. Code that hangs its tests has failed them. */
+const TESTS_SECONDS = 5 * 60;
 const scripts = join(import.meta.dir, "../cage");
 
 /** One Arm attempts one Task once, in a Cage restored for it. */
-export async function attempt(run: Attempt): Promise<Finished> {
+export async function attempt(run: RunPlan): Promise<Finished> {
   const { cage, task, arm } = run;
   // Filled in as the Run goes, so that whatever was seen before trouble is kept.
   const finished: Finished = {
@@ -53,15 +55,15 @@ export async function attempt(run: Attempt): Promise<Finished> {
   try {
     await cage.restore(run.checkpoint);
 
-    const { outputs } = await finish(run, await agentJob(run));
+    const { outputs } = await doJob(run, await agentJob(run));
     const said = readAgentStream(outputs.stream ?? "");
     finished.numbers = said.numbers;
     finished.transcript = said.transcript;
     finished.seconds = outputs.seconds ? Number(outputs.seconds) : null;
     finished.diff = outputs.diff ?? "";
-    mustBeFair(said, arm);
+    checkWhoAnswered(said, arm, outputs);
 
-    const check = (await finish(run, await checkJob(run))).outputs;
+    const check = (await doJob(run, await checkJob(run))).outputs;
     finished.testOutput = [
       section(targetCheck(task), check, "target"),
       section(beforeCheck(task), check, "before"),
@@ -74,10 +76,14 @@ export async function attempt(run: Attempt): Promise<Finished> {
   }
 }
 
-/** A Run counts only if the model it is about, through the upstream it is pinned to, gave every answer. */
-function mustBeFair({ numbers, refused }: AgentStream, arm: Arm) {
+/** A Run counts only if its Arm made it: that agent, that model, and that upstream for every answer. */
+function checkWhoAnswered({ numbers, version, refused }: AgentStream, arm: Arm, outputs: JobResult["outputs"]) {
   if (refused) throw new Error(`${arm.door} refused the request (${refused}).`);
-  if (numbers.models.length === 0) throw new Error("The agent never reached the model.");
+  if (numbers.models.length === 0) {
+    const ending = `It ended with ${outputs.exit?.trim() || "no status"}: ${outputs.errors?.trim() || "no message"}`;
+    throw new Error(`The agent never reached the model. ${ending}`);
+  }
+  if (version !== arm.version) throw new Error(`${arm.agent} ${version} ran; the page says ${arm.version}.`);
   for (const [answered, wanted] of [
     [numbers.upstreams, arm.upstream.name],
     [numbers.models, arm.model],
@@ -87,7 +93,7 @@ function mustBeFair({ numbers, refused }: AgentStream, arm: Arm) {
   }
 }
 
-async function agentJob({ name, task, arm, baseUrl }: Attempt): Promise<Job> {
+async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
   const { maxTurns, seconds, maxOutputTokens } = arm.settings;
   return {
     name: `${name}-agent`,
@@ -115,14 +121,21 @@ async function agentJob({ name, task, arm, baseUrl }: Attempt): Promise<Job> {
   };
 }
 
-async function checkJob({ name, task }: Attempt): Promise<Job> {
+async function checkJob({ name, task }: RunPlan): Promise<Job> {
   return {
     name: `${name}-check`,
-    files: inWork(task.tests),
+    files: inWork({ ...olderTests(task), ...task.tests }),
     script: await Bun.file(join(scripts, "check.sh")).text(),
-    seconds: CHECK_SECONDS,
-    env: { TARGET_CHECK: targetCheck(task), BEFORE_CHECK: beforeCheck(task) },
+    seconds: 2 * TESTS_SECONDS + 60,
+    env: { TESTS_SECONDS: String(TESTS_SECONDS), TARGET_CHECK: targetCheck(task), BEFORE_CHECK: beforeCheck(task) },
   };
+}
+
+/** The files of the tests that passed before, as they were: the agent may have changed or deleted them. */
+function olderTests({ start, passedBefore }: Task): Files {
+  // A test can be named within its file, as in "tests/test_api.py::test_get".
+  const files = passedBefore.map((name) => name.replace(/^\.\//, "").split("::")[0]!);
+  return Object.fromEntries(Object.entries(start).filter(([path]) => files.includes(path)));
 }
 
 const targetCheck = (task: Task) => testCommand(task, task.targetTests);
@@ -142,7 +155,8 @@ function section(command: string, outputs: Record<string, string>, which: string
   return `$ ${command}\n${outputs[`${which}-output`] ?? ""}\nexit ${outputs[`${which}-exit`]?.trim() ?? "unknown"}\n`;
 }
 
-async function finish(run: Attempt, job: Job): Promise<JobResult> {
+/** Starts a job in the Cage and waits for its result. */
+async function doJob(run: RunPlan, job: Job): Promise<JobResult> {
   await run.cage.startJob(job);
   const deadline = Date.now() + (run.waitSeconds ?? job.seconds) * 1000;
   let missed = 0;

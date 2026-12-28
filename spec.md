@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: spec only, nothing built yet.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -325,7 +325,7 @@ So version one measures API doors, OpenRouter by default, and says which on the 
 
 No connector was connected on the account on 27 December. On 28 December the Owner connected GitHub, OpenRouter and Deepgram. Connecting them is a dashboard step for the owner. Each connector is given to Sprites by name prefix, by labels, or to every Sprite.
 
-Checked from a Sprite on 28 December (ticket 04): all three connectors were open to every Sprite (`allow_all: true`), so the cage could reach GitHub. The prefix `canary-` would not fix that, because the cage's name starts with it too. GitHub and Deepgram need to be limited to a label only the perch carries (`perch`); the prefix suits OpenRouter, which both Sprites use. Later that day the Owner limited OpenRouter to the name prefix `canary`, and the other two, but by the name prefix `perch` rather than the label: the cage is now refused, and so would `canary-perch` be. Changing that to the label is waiting for the Owner. The OpenRouter key's limit was $5 a month, resetting on 1 January, with nothing used when first read.
+Checked from a Sprite on 28 December (ticket 04): all three connectors were open to every Sprite (`allow_all: true`), so the cage could reach GitHub. The prefix `canary-` would not fix that, because the cage's name starts with it too. GitHub and Deepgram need to be limited to a label only the perch carries (`perch`); the prefix suits OpenRouter, which both Sprites use. Later that day the Owner limited OpenRouter to the name prefix `canary`, and the other two, but by the name prefix `perch` rather than the label: the cage is now refused, and so would `canary-perch` be. The Owner has since changed both to the label (seen from a Sprite the same day, ticket 06). The OpenRouter key's limit was $5 a month, resetting on 1 January, with nothing used when first read.
 
 ### The coding agents
 
@@ -517,7 +517,7 @@ None of these has been proven unless its entry says so. Any one failing changes 
 
 1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one. **Proven on 28 December 2026** with Claude Code, which version one ships with; see [below](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling. **Proven on 28 December 2026**; see [Item 2](#item-2-the-perch-drives-the-cage).
-3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half is not**: all three were set by name prefix (`canary` for OpenRouter), and the one on GitHub and Deepgram would refuse `canary-perch` too. Labels and forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
+3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half is only partly**: GitHub and Deepgram now refuse a Sprite without the label `perch`, but no Sprite carrying it has been tried, and forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable. **Proven on 28 December 2026**: every host denied and none needed. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
@@ -590,7 +590,7 @@ An upstream that is pinned correctly but is down at that moment was not seen. Th
 
 **GitHub.** From the same Sprite, GitHub and Deepgram through the gateway both answered 403, "sprite name must start with 'perch'", and the connector list showed them as restricted. No key or token was in its environment.
 
-**Still to fix before a perch can work.** That message shows the two connectors are limited to Sprites whose *name starts with* `perch`, not to the *label* `perch`. By that rule a Sprite named `canary-perch` is refused too. The Owner needs to clear the name prefix and enter `perch` as a label. Then check the 403 again from a cage. Whether label access works, and whether a fork of the cage keeps the same access, are untested.
+**Changed since, for the perch.** That message showed the two connectors limited to Sprites whose *name starts with* `perch`, which would have refused `canary-perch` too. Later on 28 December (ticket 06) Sprites named `canary-t06-perch` and without the label were refused with "sprite is missing required labels: perch", so the limit is now by *label*. Whether a Sprite that carries the label `perch` is let in, and whether a fork of the cage keeps the same access, are still untested.
 
 ### Item 2: the perch drives the cage
 
@@ -625,7 +625,8 @@ These cages were nearly empty. A cage holding a repository and its dependencies 
 1. **Wake the cage, then restore.** Restoring a sleeping cage failed with `409 sprite_not_running` both times it was tried, and left the cage in state `failed`: the next exec timed out after 40 s with a 502, and the platform restarted the cage 103 and 115 s after the restore. An exec that sets a keep-awake hold, then the restore, worked all four times, once with a network policy on the cage. A checkpoint does wake a sleeping cage.
 2. **Read `exit_status` from the JSON.** `sprite-env sprite exec` exits 0 even when the command in the cage failed (tried with 7) or timed out. A timeout is reported as `"type":"error"` with the code `exec_timeout`. With `--no-stream` the answer is one JSON object with `exit_status`, `stdout`, `stderr` and `truncated`.
 3. **Name checkpoints afresh.** The caller names them, and using a name again gets `409 checkpoint_already_exists`. A checkpoint that answers with a 502 may still have been made: one tried while the cage was `failed` was. A restore takes the name the caller gave, not the long `cp:…` id in the answer.
-4. **Start a run's job detached, under a hold**, and have it write its result to a temporary file and rename it, so a result file is always complete:
+4. **Keep each exec small** (found in ticket 06). `sprite-env` doesn't pass standard input on. One argument of 8,000 bytes was accepted and one of 16,000 refused (`invalid_argv`), while 20 arguments of 4,000 together were fine. 500,000 bytes of output came back whole; 900,000 broke the perch's bridge (`bridge_error`, then `sprite-env` stopped answering, though later execs worked). The driver sends files as compressed base64 in arguments of 8,000 bytes, ten to an exec, and reads results 250,000 bytes at a time.
+5. **Start a run's job detached, under a hold**, and have it write its result to a temporary file and rename it, so a result file is always complete:
 
 ```sh
 sprite-env sprite exec <cage> --no-stream -- sh -c \
@@ -810,7 +811,8 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 - Current and Previous share one upstream at one quantization, so the only difference between them is the snapshot.
 - Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
 - Canary's own agent uses the Current arm's model and upstream.
-- The nightly budget is $0.40, with tasks rotated to fit. A guess before any real run: a run of about 300,000 input tokens costs 1 to 3 cents on these prices, less with caching. Ticket 06 replaces the guess with a measured figure.
+- The nightly budget is $0.40, with tasks rotated to fit.
+- **What a run costs, measured** on 28 December 2026 (ticket 06) with the Current arm, on the hand-written task in `tasks/durations-with-days`: 10 turns, 85,306 input tokens (66,560 of them from the cache), 1,258 output tokens, 10.8 s and **$0.00186**. The key's own usage rose by the same amount. That is a very small repository with a one-file fix, so expect a real task to cost more. Most of the input is the conversation being sent again each turn, and most of that came from the cache. At this size $0.40 pays for about 200 runs; the budget should be checked again once tasks from a real repository have run (ticket 10).
 - The drill's weaker model is a setting. Ours is chosen after the first real runs: the cheapest small model that fails the drill tasks, found with Try a model.
 - Nothing here says which cheap model is best. Price is on OpenRouter's list; quality on this code is what the Compared table measures, and Try a model can add another cheap candidate (for example `qwen/qwen4-35b-a3b` or `thinkingmachines/inkling-2-mini`, both near $0.02 input) for a few cents.
 - If StepFun can't be pinned or stops serving either snapshot, pick another upstream that serves both at the same quantization (DeepInfra and Pearl Research did on 28 December) and record the change.

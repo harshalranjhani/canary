@@ -13,6 +13,8 @@ export type AgentStream = {
   numbers: Numbers;
   /** The conversation without the accounting events, one JSON object a line. */
   transcript: string;
+  /** The agent's own word for its version, if it got as far as starting. */
+  version: string | null;
   /** The status the Door gave when it, and not the agent, ended the job. */
   refused: number | "no status" | null;
 };
@@ -23,11 +25,13 @@ export function readAgentStream(text: string): AgentStream {
   const upstreams = new Set<string>();
   const numbers = { turns: null as number | null, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0 };
   const transcript: string[] = [];
+  let version: AgentStream["version"] = null;
   let refused: AgentStream["refused"] = null;
 
   for (const line of parseLines(text)) {
     if (line.type !== "stream_event") {
       transcript.push(JSON.stringify(line));
+      if (line.type === "system" && line.subtype === "init") version = line.claude_code_version ?? null;
       if (line.type === "result") {
         numbers.turns = line.num_turns ?? null;
         // `subtype` still says "success" here (spec.md, item 5).
@@ -50,6 +54,7 @@ export function readAgentStream(text: string): AgentStream {
   return {
     numbers: { ...numbers, models: [...models], upstreams: [...upstreams] },
     transcript: transcript.join("\n"),
+    version,
     refused,
   };
 }

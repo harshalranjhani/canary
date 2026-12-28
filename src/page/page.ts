@@ -118,11 +118,15 @@ function numbers(run: Run) {
 
 function transcript(lines: string) {
   const parts = parseLines(lines).flatMap((line): Html[] => {
+    if (line.type === "result" && line.subtype === "error_max_turns")
+      return [html`<li><p>Stopped at the limit on turns.</p></li>`];
     if (line.type !== "assistant" && line.type !== "user") return [];
     const content = line.message?.content;
     if (!Array.isArray(content)) return [];
     return content.flatMap((part): Html[] => {
       if (part.type === "text") return [html`<li><p>${part.text}</p></li>`];
+      if (part.type === "thinking" && part.thinking)
+        return [html`<li><details><summary>Thinking</summary><p>${part.thinking}</p></details></li>`];
       if (part.type === "tool_use")
         return [html`<li><details><summary>${part.name}</summary><pre>${JSON.stringify(part.input, null, 2)}</pre></details></li>`];
       if (part.type === "tool_result")

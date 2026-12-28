@@ -122,7 +122,16 @@ const ours: [string, Script, string][] = [
     agentSaid(stream([], { is_error: true, terminal_reason: "api_error", api_error_status: 404 })),
     "OpenRouter refused the request (404)",
   ],
-  ["the agent never starts", agentSaid(""), "The agent never reached the model"],
+  [
+    "the agent isn't the version the page names",
+    agentSaid(stream([response]).replace("2.1.286", "2.2.0")),
+    "Claude Code 2.2.0 ran; the page says 2.1.286",
+  ],
+  [
+    "the agent never starts",
+    { agent: { outputs: { exit: "127", errors: "claude: not found" } } },
+    "The agent never reached the model. It ended with 127: claude: not found",
+  ],
   ["the restore is refused", { refuseRestore: "sprite_not_running" }, "sprite_not_running"],
   ["the check never ran", { ...passing(), check: { exit: 1, outputs: {} } }, "The tests never ran"],
   ["a job's result never comes", { hang: true }, "The Cage didn't answer in time"],
@@ -173,4 +182,26 @@ test("with OpenRouter not connected, the Owner gets the link that connects it an
   expect(html).toContain('href="https://fly.test/connectors/new?type=openrouter"');
   expect(await browser.squares()).toEqual([]);
   expect(cage.log).toEqual([]);
+});
+
+test("an agent that deletes or changes an older test is still held to it", async () => {
+  const { browser, cage } = perchWith({ script: passing() });
+  await browser.askForRun();
+  await browser.settled();
+  expect(cage.jobs[1]!.files).toEqual({
+    "work/farewell.test.ts": "// passes\n",
+    "work/greet.test.ts": "// the commit's own test\n",
+  });
+});
+
+test("the transcript shows what the agent thought, and that it ran into its turn limit", async () => {
+  const script = passing();
+  const thought = { type: "assistant", message: { content: [{ type: "thinking", thinking: "A name is needed." }] } };
+  script.agent!.outputs!.stream =
+    JSON.stringify(thought) + "\n" + stream([response], { subtype: "error_max_turns", is_error: true });
+  const { browser } = perchWith({ script });
+  await browser.askForRun();
+  const { text } = await browser.open((await browser.settled())[0]!.href);
+  expect(text).toContain("A name is needed.");
+  expect(text).toContain("Stopped at the limit on turns");
 });
