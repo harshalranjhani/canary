@@ -40,7 +40,7 @@ ${ours.length > 0 && html`<details${ours.length <= FEW && html` open`}><summary 
 /** What became of the last Night, in one line. */
 function lastNight({ id, date, budget, plan, state, note }: Night, runs: Run[]) {
   const begun = runs.filter((run) => run.night === id).length;
-  return html`<p id="last-night">Night of ${day(date)}: ${plan.length} ${plan.length === 1 ? "run" : "runs"} planned within $${budget.toFixed(2)}, ${begun} begun.${
+  return html`<p id="last-night"${state === "running" && html` class="under-way"`}>Night of ${day(date)}: ${plan.length} ${plan.length === 1 ? "run" : "runs"} planned within $${budget.toFixed(2)}, ${begun} begun.${
     state === "running" ? " Under way." : state === "incomplete" ? " Incomplete." : ""
   }${note && ` ${note}`}</p>`;
 }

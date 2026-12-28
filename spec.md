@@ -274,6 +274,13 @@ See [Deciding what counts as a change](#deciding-what-counts-as-a-change). The s
 - **The page**: the canary, the chart, the grid of tasks by night, every run open to inspect.
 - **The Song**: a spoken morning report through Deepgram, about 20 seconds.
 
+How the Song works (ticket 19, 28 December 2026):
+
+- It is made at the end of each night, before the perch checkpoints itself, and kept in the records as MP3. It says the page's own sentence, then how many of the runs in that night's column passed, for each agent. No model writes it.
+- An agent is named by its model, door and upstream, without the coding agent's name and version, to keep to the length.
+- A press on the canary plays the Song of the last night that ended, and another press stops it. If the page would now say anything else, as it does once another night is under way, the canary is silent until the next Song, so the two never disagree. "Run now" makes a night like any other, so it ends with a Song too.
+- Without Deepgram, or when it fails, the canary is a drawing that can't be pressed, and nothing says why. A failure is written to the perch's log. A night cut off by a restart has no Song either.
+
 A dated log committed to a repository, and a message on mornings when something changed, are left for after version one.
 
 ## What it won't do
@@ -561,6 +568,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `proofs` | Per task made from a commit: state, what was found, what the tests printed, and the task's files once proven |
 | `arms` | Agent, version, model, door, pinned upstream if the door is a router, settings, kind (frozen, latest, bare) |
 | `nights` | When, budget, which runs were planned, whether it finished |
+| `songs` | Per night: the words it says, and the audio |
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
@@ -594,7 +602,7 @@ None of these has been proven unless its entry says so. Any one failing changes 
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable. **Proven on 28 December 2026**: every host denied and none needed. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
-7. **Deepgram text-to-speech through its connector.**
+7. **Deepgram text-to-speech through its connector.** **Proven on 28 December 2026**; see [Item 7](#item-7-the-song-through-the-deepgram-connector).
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated. **The proving half is proven, 28 December 2026** (ticket 08): on real Sprites, one commit of `paste` was proven and one rejected because its tests pass without the fix. A real agent has not attempted such a task yet.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install. **Proven on 28 December 2026**; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
@@ -765,6 +773,33 @@ The cage, with its network denied, fetched `http://<service>--<perch>.sprite.int
 - The patch is the answer. The grant stays open while the agent works, so the perch must not serve the patch, or the commit's tests, until the agent has finished. In the proof it answered 404 until released.
 - Commit details carry the file list ticket 07 needs, at one request per commit. The connector allows 2,000 requests a minute and GitHub's own answers gave a limit of 5,000 an hour.
 - Not tested: a commit that closes an issue, since a search of the Owner's repositories found none; reading an issue by number was. A GraphQL query (`POST $G/graphql`) for a commit's pull request and the issues it closes was answered, with an empty list of issues. Also not tested: symlinks, submodules and Git LFS files. The tree hash would show a missing file but not fetch it.
+
+### Item 7: the Song through the Deepgram connector
+
+Proven on 28 December 2026 from one real Sprite (since destroyed), `canary-t19-perch`, carrying the label `perch` that the connector asks for. No key was on it.
+
+**The settings.** `$D` is the connector's `gateway_base_url`, taken from `http://sprite.internal/v1/gateway/list?provider=deepgram`; no authorization header is needed.
+
+```sh
+curl -X POST "$D/v1/speak?model=aura-2-thalia-en&encoding=mp3" \
+  -H 'content-type: application/json' --data '{"text":"No change in 5 nights across 10 tasks."}' -o song.mp3
+```
+
+**What was measured.** Each answer was 200, `audio/mpeg`, at 6,000 bytes a second of speech:
+
+| Words | Speech | Took |
+|---|---|---|
+| Singing, three agents each named in full | 28.9 s | 9.7 s |
+| Singing, what the agents share said once | 19.8 s | 6.7 s |
+| Quiet, with a drop and one flipped task | 22.8 s | 7.6 s |
+| Singing, sent by Canary's own code, with the door named | 19.0 s | 6.3 s |
+
+The first three were transcribed through the same connector, and the words and figures came back right, apart from the spelling of names and "v4.1", which came back as "v four zero point one" or "v forty point one". "4.1" alone was right, so the Song leaves the "v" out. The fourth wasn't transcribed. Nobody has listened to one yet.
+
+The Quiet one gave the night's figures as one total. Each agent's are now given, so it runs a few seconds longer, and longer again when several agents drop at once. That is over the 20 seconds aimed for.
+
+- The gateway hands the audio over only once all of it is made, and waits at most 120 s for Deepgram.
+- Not tested: very long words. If Deepgram refuses them, that night has no Song.
 
 ### Item 9: a public page beside a private Owner service
 

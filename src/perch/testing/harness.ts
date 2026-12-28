@@ -41,10 +41,17 @@ export function tempRecords() {
 /** What Canary's own agent answers, in order, and which upstream answers for it. */
 type Proposals = { answers: object[]; upstream?: string; asked: string[] };
 
-type Connected = { openrouter: boolean; proposals: Proposals; repository?: Repository; github: "connected" | "missing" | "restricted" };
+type Connected = {
+  openrouter: boolean;
+  proposals: Proposals;
+  repository?: Repository;
+  github: "connected" | "missing" | "restricted";
+  /** "failing" when it is connected and answers with an error. */
+  deepgram: "connected" | "missing" | "failing";
+};
 
-/** The platform's connector gateway, and GitHub behind it. */
-function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
+/** The platform's connector gateway, and what is behind it. The fake Deepgram's audio is the words it was given. */
+function fakeGateway({ openrouter, proposals, repository, github, deepgram }: Connected) {
   const hub = repository && fakeGitHub(repository);
   if (hub) cleanups.push(hub.remove);
   const server = Bun.serve({
@@ -60,9 +67,15 @@ function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
         const text = JSON.stringify(proposals.answers.shift());
         return Response.json({ model, provider: proposals.upstream ?? "StepFun", content: [{ type: "text", text }] });
       }
+      if (pathname === "/deepgram/v1/speak") {
+        if (deepgram === "failing") return Response.json({ err_msg: "out of credit" }, { status: 402 });
+        if (!searchParams.get("model")) return Response.json({ err_msg: "no voice" }, { status: 400 });
+        return new Response(((await request.json()) as { text: string }).text, { headers: { "content-type": "audio/mpeg" } });
+      }
       const connections = [
         openrouter && { provider: "openrouter", gateway_base_url: `${origin}/openrouter` },
         github === "connected" && { provider: "github", gateway_base_url: `${origin}/github` },
+        deepgram !== "missing" && { provider: "deepgram", gateway_base_url: `${origin}/deepgram` },
       ];
       return Response.json({
         connections: connections.filter(Boolean),
@@ -70,7 +83,7 @@ function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
           github === "restricted"
             ? [{ provider: "github", manage_url: "https://fly.test/connectors/github", access_reason: "sprite is missing required labels: perch" }]
             : [],
-        available: ["openrouter", "github"].map((provider) => ({
+        available: ["openrouter", "github", "deepgram"].map((provider) => ({
           provider,
           setup_url: `https://fly.test/connectors/new?type=${provider}`,
         })),
@@ -110,6 +123,7 @@ export type Setup = {
   /** The repository GitHub has. */
   repository?: Repository;
   github?: Connected["github"];
+  deepgram?: Connected["deepgram"];
   /** What Canary's own agent answers, one for each time it is asked. */
   proposals?: object[];
   /** The upstream that answers Canary's own agent. */
@@ -129,6 +143,7 @@ export function perchWith({
   connected = true,
   repository,
   github = "connected",
+  deepgram = "missing",
   proposals = [],
   upstream,
   tasks = [GREET],
@@ -144,7 +159,7 @@ export function perchWith({
   const schedule = new FakeSchedule({ time: "02:30", timeZone });
   const perch = startPerch({
     cage: other ?? cage,
-    bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github }),
+    bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github, deepgram }),
     records,
     checkpoint: "built",
     tasks,
@@ -176,6 +191,17 @@ class Browser {
   async firstScreen(at: "page" | "owner" = "page") {
     const html = (await this.home(at)).match(/<header.*?<\/header>/s)?.[0] ?? "";
     return { canary: html.match(/aria-label="The canary is (\w+)"/)?.[1], text: readable(html).trim(), html };
+  }
+
+  /** Where a press on the canary leads, or null when there is nothing to press. */
+  async songLink(at: "page" | "owner" = "page") {
+    return (await this.firstScreen(at)).html.match(/<a [^>]*href="(\/songs\/\d+)"[^>]*>\s*<svg class="canary"/)?.[1] ?? null;
+  }
+
+  /** Presses the canary, and gives the words that are sung. */
+  async song(at: "page" | "owner" = "page") {
+    const link = await this.songLink(at);
+    return link && (await fetch(new URL(link, this.perch[at]))).text();
   }
 
   /** What the page says under one of its headings. */
@@ -245,7 +271,7 @@ class Browser {
   }
 
   async lastNight() {
-    return readable((await this.home()).match(/<p id="last-night">.*?<\/p>/s)?.[0] ?? "").trim();
+    return readable((await this.home()).match(/<p id="last-night".*?<\/p>/s)?.[0] ?? "").trim();
   }
 
   /** Has the Owner press "Run now" on a date, and waits for the Runs to end. */

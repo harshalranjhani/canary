@@ -13,6 +13,7 @@ import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
 import { attempt, type JobPlan } from "./runner.ts";
+import { sing, SONG_SECONDS, wordsOf } from "./song.ts";
 import { packTask, readTask } from "./task-maker.ts";
 import type { CommitTask, Task, WrittenTask } from "./tasks.ts";
 import { verdict } from "./verdict.ts";
@@ -47,8 +48,8 @@ export type Perch = { page: string; owner: string; stop(): Promise<void> };
 
 /** Longer than copying a repository twice can take. */
 const COPYING_SECONDS = 15 * 60;
-/** Enough to write down how a Night ended and checkpoint the Perch, which can then sleep. */
-const CLOSING_SECONDS = 60;
+/** Enough to make the Song, write down how a Night ended and checkpoint the Perch, which can then sleep. */
+const CLOSING_SECONDS = SONG_SECONDS + 60;
 
 /** Longer than reading the schedule takes. The page shows without it when the platform is slow to answer. */
 const SCHEDULE_MS = 5000;
@@ -134,8 +135,25 @@ export function startPerch(options: PerchOptions): Perch {
     const trouble = (error: unknown) => console.error("Closing the Night:", error);
     await cage.stayAwake(CLOSING_SECONDS).catch(trouble);
     if (jobs.signal.aborted) return;
+    await makeSong({ ...night, ...end }).catch((error) => console.error("Making the Song:", error));
+    if (jobs.signal.aborted) return;
     records.endNight(night.id, end);
     await options.checkpointPerch().catch(trouble);
+  }
+
+  /** Has the morning report spoken and keeps it. Without Deepgram there is none. */
+  async function makeSong(night: Pick<Night, "id" | "date" | "state">) {
+    const deepgram = await findConnector(options.bridge, "Deepgram");
+    if ("missing" in deepgram) return;
+    const words = wordsOf({ ...findings(), night });
+    const audio = await sing(deepgram.baseUrl, words, jobs.signal);
+    if (!jobs.signal.aborted) records.saveSong(night.id, words, audio);
+  }
+
+  /** The Song of the last Night that ended, as long as it says what the page says now. */
+  function songNow(nights: Night[], found: ReturnType<typeof findings>) {
+    const night = nights.findLast(({ state }) => state !== "running");
+    return night && records.songWords(night.id) === wordsOf({ ...found, night }) ? night.id : null;
   }
 
   /** Makes a Night's Runs one after another, and says why if it left any out. */
@@ -269,8 +287,8 @@ export function startPerch(options: PerchOptions): Perch {
     return Response.redirect("/", 303);
   }
 
-  /** The page, with the controls and what only the Owner sees when it is for them. */
-  function showPage(forOwner: { schedule: ScheduleSeen } | null) {
+  /** Everything seen so far, and what it comes to. */
+  function findings() {
     const tasks = records.tasks();
     const arms = records.arms();
     const runs = records.runs();
@@ -285,8 +303,16 @@ export function startPerch(options: PerchOptions): Perch {
       tasks,
       runsPerNight: tasksTonight,
     });
+    return { tasks, arms, runs, tasksTonight, nightlyBudget: budget, verdict: found };
+  }
+
+  /** The page, with the controls and what only the Owner sees when it is for them. */
+  function showPage(forOwner: { schedule: ScheduleSeen } | null) {
+    const found = findings();
+    const nights = records.nights();
+    const song = songNow(nights, found);
     const owner = forOwner ? { ...forOwner, repositories: records.repositories(), proofs: records.proofs() } : null;
-    return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight, owner }));
+    return html(page({ ...found, nights, song, owner }));
   }
 
   function showRun(id: string) {
@@ -295,6 +321,11 @@ export function startPerch(options: PerchOptions): Perch {
     const task = records.tasks().find((t) => t.id === run.task)!;
     const arm = records.arms().find((a) => a.id === run.arm)!;
     return html(runPage({ run, task, arm, artifacts: records.artifacts(run.id) }));
+  }
+
+  function playSong({ params, headers }: Bun.BunRequest<"/songs/:night">) {
+    const audio = records.songAudio(Number(params.night));
+    return audio ? inParts(audio, "audio/mpeg", headers.get("range")) : html(notice("There is no such song."), 404);
   }
 
   async function showCandidates(request: Request, server: Bun.Server<undefined>) {
@@ -310,6 +341,7 @@ export function startPerch(options: PerchOptions): Perch {
 
   const shared = {
     "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(request.params.id) },
+    "/songs/:night": { GET: playSong },
     "/style.css": { GET: () => asset("style.css") },
     "/page.js": { GET: () => asset("page.js") },
   };
@@ -382,6 +414,17 @@ function connectNotice(name: string, { missing, link }: { missing: string; link:
 
 function html(body: string, status = 200) {
   return new Response(body, { status, headers: HTML_HEADERS });
+}
+
+/** Answers with the part of a file that was asked for. Safari plays no sound from a server that can't. */
+function inParts(file: Uint8Array<ArrayBuffer>, type: string, range: string | null) {
+  const headers = { "content-type": type, "accept-ranges": "bytes" };
+  const [, first, last] = range?.match(/^bytes=(\d+)-(\d*)$/) ?? [];
+  const from = Number(first);
+  const to = Math.min(last ? Number(last) : Infinity, file.length - 1);
+  // Any other way of asking may be answered with the whole file.
+  if (!first || from > to) return new Response(file, { headers });
+  return new Response(file.slice(from, to + 1), { status: 206, headers: { ...headers, "content-range": `bytes ${from}-${to}/${file.length}` } });
 }
 
 function asset(name: string) {

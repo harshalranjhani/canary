@@ -2,7 +2,7 @@ import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
-import type { Artifacts, Proof, Repository, Run } from "../perch/records.ts";
+import type { Artifacts, Night, Proof, Repository, Run } from "../perch/records.ts";
 import type { ScheduleSeen } from "../perch/schedule.ts";
 import type { Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
@@ -40,6 +40,8 @@ type Shown = Findings & {
   nightlyBudget: number;
   /** How many of the Tasks fit in it. */
   tasksTonight: number;
+  /** The Night whose Song a press on the canary plays, if there is one. */
+  song: Night["id"] | null;
   /** Null on the page a Visitor sees. */
   owner: OwnersOwn | null;
 };
@@ -47,12 +49,12 @@ type Shown = Findings & {
 type OwnersOwn = { schedule: ScheduleSeen; repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
-export function page({ owner, ...shown }: Shown) {
+export function page({ owner, song, ...shown }: Shown) {
   const { verdict } = shown;
   return shell(
     "Canary",
     html`<header id="first">
-${canary(verdict.state)}
+${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
 <div class="action"></div>
 </header>

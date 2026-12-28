@@ -26,13 +26,26 @@ drawer?.addEventListener("click", (event) => {
   if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
 });
 
+let song = null;
+
+// A press on the canary plays its Song, and another press stops it.
+document.addEventListener("click", (event) => {
+  const singer = event.target.closest?.("a.singer");
+  if (!singer || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  if (song && !song.paused) return song.pause();
+  song = new Audio(singer.href);
+  // If it can't be played, or is stopped before it begins, the canary is silent.
+  song.play().catch(() => {});
+});
+
 const nights = () => [...document.querySelectorAll(".nights")];
 
 /** The latest Night is on the right, so that is where each grid starts. */
 for (const grid of nights()) grid.scrollLeft = grid.scrollWidth;
 
 async function refresh() {
-  if (!document.querySelector("#evidence .nights :is(.running, .waiting), #tasks .proving, #repositories .building")) return;
+  if (!document.querySelector("#evidence .nights :is(.running, .waiting), #last-night.under-way, #tasks .proving, #repositories .building")) return;
   try {
     // An open drawer gives the focus back to its square when it closes, so the square has to stay.
     if (!drawer.open) await replaceSections();
@@ -53,16 +66,18 @@ async function replaceSections() {
     // Left alone when nothing has changed, so that the song doesn't start over.
     if (before && after && before.innerHTML !== after.innerHTML) before.replaceWith(after);
   }
+  // With no Song to press there would be no way to stop one, and it no longer says what the page says.
+  if (!document.querySelector("a.singer")) song?.pause();
   const trouble = document.querySelector("#evidence details");
   if (trouble && troubleOpen !== undefined) trouble.open = troubleOpen;
   // A grid that was at its latest Night stays there when another one is added.
   nights().forEach((grid, i) => (grid.scrollLeft = scrolled[i] ?? grid.scrollWidth));
   if (held && !document.activeElement?.matches("a"))
-    [...document.querySelectorAll("#evidence a")].find((thing) => nameOf(thing) === held)?.focus({ preventScroll: true });
+    [...document.querySelectorAll(":is(#first, #evidence) a")].find((thing) => nameOf(thing) === held)?.focus({ preventScroll: true });
 }
 
-/** What a square opens, which stays the same when the page around it is replaced. */
+/** What a square or the canary opens, which stays the same when the page around it is replaced. */
 function nameOf(thing) {
-  return thing?.closest("#evidence") ? (thing.href ?? null) : null;
+  return thing?.closest("#first, #evidence") ? (thing.href ?? null) : null;
 }
 setTimeout(refresh, 2000);

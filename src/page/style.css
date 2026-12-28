@@ -46,6 +46,7 @@ a { color: inherit; }
 .action { height: 3rem; }
 
 .canary { width: min(22rem, 78vw, 50svh); height: auto; }
+.singer { display: block; border-radius: 6px; }
 .canary path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .canary .feather { fill: var(--canary); }
 .canary .shade { fill: var(--canary-shade); }

@@ -87,6 +87,10 @@ const SCHEMA = `
     budget real not null, plan text not null,
     state text not null, note text
   );
+  create table if not exists songs (
+    night integer primary key references nights (id),
+    words text not null, audio blob not null
+  );
   create table if not exists runs (
     id integer primary key autoincrement,
     task text not null references tasks (id),
@@ -192,6 +196,22 @@ export class Records {
 
   endNight(id: number, { state, note }: Pick<Night, "state" | "note">) {
     this.db.query("update nights set state = ?, note = ? where id = ?").run(state, note, id);
+  }
+
+  saveSong(night: number, words: string, audio: Uint8Array) {
+    this.db.query("insert into songs (night, words, audio) values (?, ?, ?)").run(night, words, audio);
+  }
+
+  /** What a Night's Song says, or null when it has no Song. */
+  songWords(night: number) {
+    const row = this.db.query("select words from songs where night = ?").get(night) as { words: string } | null;
+    return row?.words ?? null;
+  }
+
+  /** A Night's Song, as MP3. */
+  songAudio(night: number) {
+    const row = this.db.query("select audio from songs where night = ?").get(night) as { audio: Uint8Array<ArrayBuffer> } | null;
+    return row?.audio ?? null;
   }
 
   begin({ task, arm, date, night }: Pick<Run, "task" | "arm" | "date" | "night">) {

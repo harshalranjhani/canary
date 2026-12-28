@@ -6,6 +6,6 @@ Built on Fly.io Sprites for Hack-mas 2026. The plan is in [spec.md](spec.md). So
 
 Every night, at a time set with [scripts/schedule-nights.sh](scripts/schedule-nights.sh), each Arm attempts as many Tasks as the budget covers, and the Tasks take turns when not all of them fit. On their own copy of the page, behind Fly's login, the Owner can start a Night at once and change the budget and the time.
 
-The page shows whether the canary is Singing, Quiet or Asleep, with one sentence saying why, then the evidence by Night, the agents compared, and how it is kept honest.
+The page shows whether the canary is Singing, Quiet or Asleep, with one sentence saying why, then the evidence by Night, the agents compared, and how it is kept honest. With Deepgram connected, pressing the canary plays the Song: the last Night's report, spoken.
 
 Run the tests with `bun test`. There is nothing to install.

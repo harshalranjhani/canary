@@ -6,10 +6,12 @@ type Listing = {
   available: { provider: string; setup_url: string }[];
 };
 
+const ANSWER_MS = 20_000;
+
 /** Asks the platform's connector gateway whether this Canary has a connector, and where it is. */
 export async function findConnector(bridge: string, name: string): Promise<ConnectorState> {
   const provider = name.toLowerCase();
-  const response = await fetch(`${bridge}/v1/gateway/list?provider=${provider}`);
+  const response = await fetch(`${bridge}/v1/gateway/list?provider=${provider}`, { signal: AbortSignal.timeout(ANSWER_MS) });
   if (!response.ok) throw new Error(`The connector gateway answered ${response.status}.`);
   const listing = (await response.json()) as Listing;
   const mine = <T extends { provider: string }>(list: T[]) => list.find((c) => c.provider === provider);

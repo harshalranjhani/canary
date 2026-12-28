@@ -189,6 +189,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 | proofs | Per Task made from a commit: state, what was found, what the tests printed, and the Task's files once proven |
 | arms | Agent, version, model, Door, pinned upstream if the Door is a router, settings, kind |
 | nights | When, budget, which Runs were planned, whether it finished |
+| songs | Per Night: the words it says, and the audio |
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported, whether it was a drill |
 | artifacts | Per Run: transcript, diff, test output |
 | verdicts | Per Night and Arm: rates, the comparison, the state, why |
@@ -248,5 +249,5 @@ There is no prior art in this repository; these are its first tests. Bun's built
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
   - A Sprite idles 30 seconds after its last connection, and its background processes are paused until something wakes it (spec.md, item 2). A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
-- **Still unproven**, and deciding the design: Deepgram text-to-speech through its connector.
+- Deepgram text-to-speech works through its connector, for a Sprite labelled `perch` (proven 28 December; spec.md, item 7).
 - No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.
