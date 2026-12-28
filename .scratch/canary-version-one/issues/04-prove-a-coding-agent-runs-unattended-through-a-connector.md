@@ -18,7 +18,7 @@ Worth doing at the same time, but not blocking:
 1. **OpenRouter**: limit it to the name prefix `canary-`. It works as it is, so this can wait.
 2. **The OpenRouter key's limit**: it is $5 a month and resets on 1 January 2027, not $3 in total. Lower it, or say that $5 is fine.
 
-After 1 and 2, any Sprite that needs GitHub or Deepgram must carry the label `perch`, including the ones made for tickets 05 and 19.
+Once GitHub and Deepgram are limited, any Sprite that needs GitHub or Deepgram must carry the label `perch`, including the ones made for tickets 05 and 19.
 
 Checked on 28 December 2026 from a Sprite named `canary-t04-cage` with only the label `t04`, now destroyed: the connector list showed GitHub, OpenRouter and Deepgram all with `allow_all: true`, and GitHub answered `GET /user` with 200. The GitHub connector's scopes are `read:org,repo`, which can write. No agent was started, because one running with permissions off could have reached the Owner's repositories. No model call was made and nothing was spent.
 
