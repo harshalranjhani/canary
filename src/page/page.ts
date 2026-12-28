@@ -1,5 +1,6 @@
 import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
+import type { Candidate, Search } from "../perch/candidates.ts";
 import type { Artifacts, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 
@@ -69,9 +70,51 @@ ${arms.map((arm) => html`
 <tbody>${tasks.map((task) => row(task, arm))}</tbody>
 </table>`)}
 </section>
+${controls && html`<section>
+<h2>Find tasks in a repository</h2>
+<form action="/candidates" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Find tasks</button></form>
+</section>`}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
+}
+
+/** The commits of a repository that would make good Tasks, or why there are none. */
+export function candidatesPage(repository: string, search: Search) {
+  const { best, others } = search;
+  const total = best.length + others.length;
+  const list = (candidates: Candidate[]) =>
+    html`<ol class="candidates">${candidates.map((candidate) => candidateItem(repository, candidate))}</ol>`;
+  return shell(
+    `Tasks in ${repository}`,
+    html`<main><p class="back"><a href="/">Back to the page</a></p>
+<h1>Tasks in ${repository}</h1>
+${best.length === 0 ? noCandidates(repository, search) : html`<p class="lead">${total} of the last ${search.read} commits would make ${total === 1 ? "a good task" : "good tasks"}.</p>
+<h2>The best</h2>
+${list(best)}`}
+${others.length > 0 && html`<h2>The others</h2>
+${list(others)}`}
+</main>`,
+  );
+}
+
+function noCandidates(repository: string, { read, leftOut }: Search) {
+  if (read === 0) return html`<p>${repository} has no commits yet.</p>`;
+  const was = (n: number) => (n === 1 ? "was" : "were");
+  const reasons: [number, string][] = [
+    [leftOut["not code and tests"], "didn't change tests and other files together"],
+    [leftOut["too big"], `${was(leftOut["too big"])} too big`],
+    [leftOut["nothing asked"], "didn't say what was wanted"],
+    [leftOut["nothing before it"], "had no commit before it"],
+  ];
+  return html`<p>Canary read the last ${read === 1 ? "commit" : `${read} commits`}, and none would make a good task. A good task is a small commit that changed code and its tests together and says what was wanted.</p>
+<ul>${reasons.filter(([n]) => n > 0).map(([n, why]) => html`<li>${n} ${why}</li>`)}</ul>
+<p>Try another repository.</p>`;
+}
+
+function candidateItem(repository: string, { sha, title, date, reason }: Candidate) {
+  return html`<li><a href="https://github.com/${repository}/commit/${sha}">${title}</a>
+<p>${date.slice(0, 10)} · ${reason}</p></li>`;
 }
 
 function square(run: Run) {

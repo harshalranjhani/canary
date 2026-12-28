@@ -1,8 +1,10 @@
 import { join } from "node:path";
-import { notice, page, runPage } from "../page/page.ts";
+import { candidatesPage, notice, page, runPage } from "../page/page.ts";
 import { CURRENT, type Arm } from "./arms.ts";
 import type { Cage } from "./cage.ts";
-import { findDoor } from "./connectors.ts";
+import { findCandidates } from "./candidates.ts";
+import { findConnector } from "./connectors.ts";
+import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
 import { Records } from "./records.ts";
 import { attempt } from "./runner.ts";
 import type { Task } from "./tasks.ts";
@@ -39,7 +41,7 @@ export function startPerch(options: PerchOptions): Perch {
     const arm = records.arms().find((a) => a.id === form.get("arm"));
     if (!task || !arm) return html(notice("There is no such task or agent."), 404);
 
-    const door = await findDoor(options.bridge, arm.door);
+    const door = await findConnector(options.bridge, arm.door);
     if ("missing" in door) return html(notice(door.missing, { text: `Connect ${arm.door}`, href: door.link }), 409);
 
     if (records.runs().some((run) => run.outcome === null))
@@ -69,6 +71,22 @@ export function startPerch(options: PerchOptions): Perch {
     return html(runPage({ run, task, arm, artifacts: records.artifacts(run.id) }));
   }
 
+  async function showCandidates(request: Request, server: Bun.Server<undefined>) {
+    const repository = new URL(request.url).searchParams.get("repository")?.trim() ?? "";
+    if (!isRepositoryName(repository)) return html(notice("Name a repository as owner/name."), 400);
+    // Hundreds of commits are read before the first byte goes out.
+    server.timeout(request, 120);
+    const connector = await findConnector(options.bridge, "GitHub");
+    if ("missing" in connector) return html(notice(connector.missing, { text: "Connect GitHub", href: connector.link }), 409);
+    try {
+      const search = await findCandidates(new GitHub(connector, repository));
+      return html(candidatesPage(repository, search));
+    } catch (error) {
+      if (error instanceof GitHubError) return html(notice(error.message), error.status);
+      throw error;
+    }
+  }
+
   const shared = {
     "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(request.params.id) },
     "/style.css": { GET: () => asset("style.css") },
@@ -83,7 +101,12 @@ export function startPerch(options: PerchOptions): Perch {
   });
   const ownerService = Bun.serve({
     port: options.ownerPort,
-    routes: { ...shared, "/": { GET: () => showPage(true) }, "/runs": { POST: runNow } },
+    routes: {
+      ...shared,
+      "/": { GET: () => showPage(true) },
+      "/runs": { POST: runNow },
+      "/candidates": { GET: showCandidates },
+    },
     fetch: missing,
   });
 

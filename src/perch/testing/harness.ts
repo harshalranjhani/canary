@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startPerch, type Perch } from "../perch.ts";
 import type { Task } from "../tasks.ts";
-import { FakeCage, type Script } from "./fake-cage.ts";
+import { FakeCage, passing, type Script } from "./fake-cage.ts";
+import { fakeGitHub, type Repository } from "./repository.ts";
 
 export const GREET: Task = {
   id: "greet-by-name",
@@ -28,30 +29,60 @@ export function tempRecords() {
   return join(dir, "records.sqlite");
 }
 
-/** The platform's connector gateway, with OpenRouter connected or not. */
-function fakeGateway(connected: boolean) {
+type Connected = { openrouter: boolean; repository?: Repository; github: "connected" | "missing" | "restricted" };
+
+/** The platform's connector gateway, and GitHub behind it. */
+function fakeGateway({ openrouter, repository, github }: Connected) {
+  const answer = repository && fakeGitHub(repository);
   const server = Bun.serve({
     port: 0,
-    fetch: () =>
-      Response.json({
-        connections: connected
-          ? [{ provider: "openrouter", gateway_base_url: "http://gateway.test/openrouter/abc" }]
-          : [],
-        restricted: [],
-        available: [{ provider: "openrouter", setup_url: "https://fly.test/connectors/new?type=openrouter" }],
-      }),
+    fetch(request) {
+      const { pathname, searchParams, origin } = new URL(request.url);
+      if (pathname.startsWith("/github/") && answer) return answer(pathname.slice("/github".length), searchParams);
+      const connections = [
+        openrouter && { provider: "openrouter", gateway_base_url: "http://gateway.test/openrouter/abc" },
+        github === "connected" && { provider: "github", gateway_base_url: `${origin}/github` },
+      ];
+      return Response.json({
+        connections: connections.filter(Boolean),
+        restricted:
+          github === "restricted"
+            ? [{ provider: "github", manage_url: "https://fly.test/connectors/github", access_reason: "sprite is missing required labels: perch" }]
+            : [],
+        available: ["openrouter", "github"].map((provider) => ({
+          provider,
+          setup_url: `https://fly.test/connectors/new?type=${provider}`,
+        })),
+      });
+    },
   });
   cleanups.push(() => server.stop(true));
   return server.url.origin;
 }
 
-export type Setup = { script: Script; records?: string; connected?: boolean; waitSeconds?: number };
+export type Setup = {
+  script?: Script;
+  records?: string;
+  /** Whether OpenRouter is. */
+  connected?: boolean;
+  /** The repository GitHub has. */
+  repository?: Repository;
+  github?: Connected["github"];
+  waitSeconds?: number;
+};
 
-export function perchWith({ script, records = tempRecords(), connected = true, waitSeconds }: Setup) {
+export function perchWith({
+  script = passing(),
+  records = tempRecords(),
+  connected = true,
+  repository,
+  github = "connected",
+  waitSeconds,
+}: Setup) {
   const cage = new FakeCage(script);
   const perch = startPerch({
     cage,
-    bridge: fakeGateway(connected),
+    bridge: fakeGateway({ openrouter: connected, repository, github }),
     records,
     checkpoint: "built",
     tasks: [GREET],
@@ -81,6 +112,19 @@ class Browser {
     for (const [, name, value] of form[2]!.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)"/g))
       fields.append(name!, value!);
     return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: fields });
+  }
+
+  /** Asks, from the Owner's copy of the page, which commits of a repository would make good Tasks. */
+  async askForCandidates(repository: string) {
+    const form = (await this.home("owner")).match(/<form action="([^"]+)"[^>]*>.*?<input name="([^"]+)"/s);
+    if (!form) throw new Error("the Owner has nowhere to name a repository");
+    const response = await fetch(new URL(`${form[1]}?${new URLSearchParams({ [form[2]!]: repository })}`, this.perch.owner));
+    const html = await response.text();
+    const list = (name: string) =>
+      [...(html.match(new RegExp(`<h2>${name}</h2>(.*?)</ol>`, "s"))?.[1] ?? "").matchAll(/<li>(.*?)<\/li>/gs)].map(
+        ([, item]) => readable(item!).trim(),
+      );
+    return { status: response.status, html, text: readable(html), best: list("The best"), others: list("The others") };
   }
 
   async squares() {
