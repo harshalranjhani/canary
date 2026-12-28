@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { Arm } from "./arms.ts";
+import type { Built } from "./build.ts";
 import type { Finished } from "./runner.ts";
 import type { Task } from "./tasks.ts";
 
@@ -24,7 +25,24 @@ export type Run = {
 
 export type Artifacts = { transcript: string; diff: string; testOutput: string };
 
+/** A repository of the Owner's, and how the Cage was last built for it. */
+export type Repository = {
+  name: string;
+  /** The latest try at building. A failed one leaves what an earlier one found out in use. */
+  state: "building" | "built" | "failed";
+  /** Why the latest try failed, and what the Cage printed. */
+  note: string | null;
+  output: string | null;
+  /** Null until the Cage has been built once. */
+  built: (Built & { at: string }) | null;
+};
+
 const SCHEMA = `
+  create table if not exists repos (
+    name text primary key collate nocase, -- as GitHub has it
+    state text not null, note text, output text,
+    install text, test text, checkpoint text, private integer, "commit" text, agent text, builtAt text
+  );
   create table if not exists tasks (id text primary key, definition text not null);
   create table if not exists arms (id text primary key, definition text not null);
   create table if not exists runs (
@@ -104,8 +122,44 @@ export class Records {
     })();
   }
 
-  /** Files a Run that was still going when the Perch last stopped: nothing is watching it any more. */
+  repositories(): Repository[] {
+    const rows = this.db.query("select * from repos order by rowid").all() as any[];
+    return rows.map(({ name, state, note, output, builtAt, private: isPrivate, ...built }) => ({
+      ...{ name, state, note, output },
+      built: builtAt && { ...built, private: Boolean(isPrivate), at: builtAt },
+    }));
+  }
+
+  repository(name: string) {
+    return this.repositories().find((repository) => repository.name.toLowerCase() === name.toLowerCase()) ?? null;
+  }
+
+  beginBuild(name: string) {
+    this.db
+      .query(
+        `insert into repos (name, state) values (?, 'building')
+         on conflict (name) do update set state = 'building', note = null, output = null`,
+      )
+      .run(name);
+  }
+
+  finishBuild(name: string, { install, test, checkpoint, private: isPrivate, commit, agent }: Built) {
+    this.db
+      .query(
+        `update repos set state = 'built', install = $install, test = $test, checkpoint = $checkpoint, private = $isPrivate,
+           "commit" = $commit, agent = $agent, builtAt = $at
+         where name = $name`,
+      )
+      .run({ name, install, test, checkpoint, isPrivate, commit, agent, at: new Date().toISOString() });
+  }
+
+  failBuild(name: string, note: string, output: string) {
+    this.db.query("update repos set state = 'failed', note = ?, output = ? where name = ?").run(note, output, name);
+  }
+
+  /** Files a Run or a build that was still going when the Perch last stopped: nothing is watching it any more. */
   closeInterrupted() {
+    this.db.query("update repos set state = 'failed', note = ? where state = 'building'").run("The Perch restarted during this build.");
     this.db
       .query("update runs set outcome = 'failed', cause = 'ours', note = ? where outcome is null")
       .run("The Perch restarted during this run.");

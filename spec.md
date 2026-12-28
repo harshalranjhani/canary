@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, and the cage can be built for a repository.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -201,6 +201,15 @@ A task that doesn't behave that way all three times is rejected with the reason 
 
 Canary's own agent reads the repository, works out how to install it and how to run its tests, tries both, and writes what worked into `canary.yml` for that repository. Then it checkpoints the Sprite. That checkpoint holds the repository, its dependencies, the test tools and the coding agents at fixed versions.
 
+How that works (built and tried on real Sprites on 28 December 2026, ticket 09):
+
+- The perch copies the repository through the GitHub connector, checks the copy against git's own tree hash, and sends it to the cage. A submodule is left as the empty folder a plain clone gives.
+- Canary's agent gets up to three tries. Each starts from an empty cage, and it is told what the last one printed. What worked is kept in the records and shown to the Owner as `canary.yml`; nothing is written to the repository.
+- "Worked" means the install command and the whole test suite both exit 0, **and** the same test command fails once every test file has been replaced with nonsense. Without that last check, `true` or `npm test || true` would pass.
+- The cage must already be limited to package registries, or nothing is run in it. See [The cage's network](#the-cages-network).
+- Before a run's start state is put in place, the repository's current files and its history are deleted from the cage, because the fix is in them. What the install added stays, and is kept out of the diff.
+- Two limits. If the install itself compiles the project (a `dist/` folder, say), that copy of today's code stays in the cage; Canary's agent is told to avoid it, but nothing enforces it. And the test command is proven for the whole suite, not with the paths of single test files after it, which `go test ./...` for one doesn't take: ticket 08 has to settle how a task names its tests.
+
 If the repository needs a database or another service, it runs in Docker inside the Sprite and is part of the checkpoint.
 
 ### 5. Every night it runs
@@ -285,6 +294,20 @@ A second cage forked from the same checkpoint, so two arms run at once, is left 
 - Connectors: only the model under test. **No GitHub.** The agent being measured can't reach your repositories or any credential.
 - Network: locked. If the dependencies are already in the checkpoint, the cage needs no internet at all, since connectors are reached over the Sprite's own bridge rather than the network.
 
+### The cage's network
+
+Settled on 28 December 2026 (ticket 09). A Sprite's network policy can only be changed from outside it, through the Sprites API. From inside, `sprite-env policy network set` and `delete` answer 403, `network_policy_read_only`, so the agent under test can't loosen it, and the perch can't change it either. So the install sets it once, before the cage's first checkpoint, from [src/cage/network.json](src/cage/network.json):
+
+```sh
+fly sprites network-policy set -o <org> -s <cage> --yes --file src/cage/network.json
+```
+
+The policy is Fly's `package-registries` preset and one address more. Canary reads the policy before it builds and again after the checkpoint, and refuses a cage that can reach anything else. A policy that denies everything is accepted too, once a repository needs nothing from a registry.
+
+- Reached under the preset: npm, PyPI, the Go proxy and its checksums, crates.io, nodejs.org. Not reached: GitHub and its download hosts, apt, Maven, RubyGems, Docker Hub, ghcr.io, jsDelivr. So a repository that needs apt packages, a Docker image, or Ruby or Java packages can't be installed for now.
+- The one address more is `storage.googleapis.com/proxy-golang-org-prod/`. The Go proxy sends its larger modules on to it, and without it `go mod download` failed on `paste`. The rest of that host stays denied.
+- **A gap to know about**: a registry can also hold the repository itself. The Go proxy serves any public Go module, so an agent could in principle download a later version with the fix in it. Denying the network after the build closes that, but only the Owner can do it, from outside.
+
 ### Why two
 
 The thing being measured runs code it wrote itself, unattended, with every permission check off. It must not share a computer with Canary's records, the GitHub connector or the page. Two Sprites and a grant make that a property of the platform rather than a promise in a prompt.
@@ -307,7 +330,7 @@ sprite-env sprite exec canary-cage --no-stream -- cat /home/sprite/result.json
 
 ### Getting a repository into the cage without giving it GitHub
 
-The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. The patch is the answer, so the perch serves it only once the agent has finished. Public repositories can simply be cloned while the cage is being built, before its network is locked.
+The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. The patch is the answer, so the perch serves it only once the agent has finished. For the build, where nothing has to be held back, the perch sends the repository with the job itself, so it needs no service and no clone, for public and private repositories alike (ticket 09).
 
 GitHub's tarball endpoint redirects to another host (`codeload.github.com`), and the perch can follow it. A tarball can still leave files out without saying so, so the perch checks it against git's own tree hash and reads the tree through the API when they differ. See [Item 6](#item-6-repository-contents-through-the-github-connector).
 
@@ -519,7 +542,7 @@ None of these has been proven unless its entry says so. Any one failing changes 
 
 1. **A coding agent runs unattended through the OpenRouter connector.** Claude Code with its base URL set to the connector's `gateway_base_url` and no real key. If it won't, try Codex the same way; if neither will, the Bare arm becomes version one. **Proven on 28 December 2026** with Claude Code, which version one ships with; see [below](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 2. **The perch can restore and exec into the cage** by grant, and a run longer than 10 minutes survives as a background job with polling. **Proven on 28 December 2026**; see [Item 2](#item-2-the-perch-drives-the-cage).
-3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half is only partly**: GitHub and Deepgram now refuse a Sprite without the label `perch`, but no Sprite carrying it has been tried, and forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
+3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **The cage half is proven, 28 December 2026**: OpenRouter reached it and GitHub answered 403. **The label half too, except for forks**: GitHub and Deepgram now refuse a Sprite without the label `perch`, and a Sprite carrying it reached both listings and read repositories through GitHub (ticket 09). Forks are untested. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable. **Proven on 28 December 2026**: every host denied and none needed. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 5. **Tokens and cost can be read** from the agent's output. **Proven on 28 December 2026**, from the stream events; Claude Code's own cost total is wrong. [Details](#items-1-3-4-5-and-11-claude-code-through-the-openrouter-connector).
 6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
@@ -592,7 +615,7 @@ An upstream that is pinned correctly but is down at that moment was not seen. Th
 
 **GitHub.** From the same Sprite, GitHub and Deepgram through the gateway both answered 403, "sprite name must start with 'perch'", and the connector list showed them as restricted. No key or token was in its environment.
 
-**Changed since, for the perch.** That message showed the two connectors limited to Sprites whose *name starts with* `perch`, which would have refused `canary-perch` too. Later on 28 December (ticket 06) Sprites named `canary-t06-perch` and without the label were refused with "sprite is missing required labels: perch", so the limit is now by *label*. Whether a Sprite that carries the label `perch` is let in, and whether a fork of the cage keeps the same access, are still untested.
+**Changed since, for the perch.** That message showed the two connectors limited to Sprites whose *name starts with* `perch`, which would have refused `canary-perch` too. Later on 28 December (ticket 06) Sprites named `canary-t06-perch` and without the label were refused with "sprite is missing required labels: perch", so the limit is now by *label*. A Sprite that carries the label `perch` is let in: `canary-t09-perch` read repositories through GitHub on 28 December (ticket 09), while a cage beside it without the label was still refused. Whether a fork of the cage keeps the same access is untested.
 
 ### Item 2: the perch drives the cage
 
@@ -800,7 +823,9 @@ The demo needs the Owner's own public repositories, so every transcript and diff
 | `industry-copilot` | TypeScript | 4 |
 | `alfred-workflows` and `paste` together | | 19 |
 
-That is thin for ten proven tasks from one repository. Start with `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
+**`alfred-workflows` can't be used as it is** (found on 28 December, ticket 09). Three of its four test scripts run a macOS program (`Exec format error` on Linux); only `alfred-pr-review` passes. `paste` builds in the cage: `go mod download`, then `go test ./...`, which takes about 30 seconds. So start with `paste`, and expect to need a second repository.
+
+That is thin for ten proven tasks from one repository. The first plan was `alfred-workflows`, then `paste`. If proof leaves fewer than ten, add one small well-known open-source project and say so on the page.
 
 **Arms and money.** Our own Canary has about $3 of OpenRouter credit for the build and the demo together, on a key meant to be capped at that (its limit read $5 a month on 28 December). So it watches a small, cheap model and never a frontier one. Prices are per million tokens, input then output, read from OpenRouter on 28 December 2026:
 
@@ -840,6 +865,8 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 
 **28 December 2026**
 
+- **The cage's network is set at install, not after the checkpoint.** Nothing inside a Canary can change it, so the cage is built with package registries only and stays that way.
+- **`alfred-workflows` is out as the first demo repository.** Most of its tests need macOS.
 - **OpenRouter is the default door.** Fly's dashboard has its own OpenRouter connector, which an earlier search of the catalogue missed. Every arm, Canary's own agent and Try a model go through it. The Custom API connector route is dropped. A provider's own connector remains as an optional direct door.
 - **Pinning is proven earlier.** Every arm now depends on naming one upstream with fallbacks off, so that proof moved from ticket 20 to ticket 04 (item 11 under "What must be proven first").
 - **The cage is woken before it is restored.** Item 2 is proven, and showed why; see [Item 2](#item-2-the-perch-drives-the-cage).

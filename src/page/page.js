@@ -1,4 +1,4 @@
-// Everything works without this script; it opens Runs in the drawer and keeps the squares current.
+// Everything works without this script; it opens Runs in the drawer and keeps the squares and the builds current.
 const drawer = document.getElementById("drawer");
 const opened = document.getElementById("opened");
 
@@ -18,10 +18,13 @@ document.addEventListener("click", async (event) => {
 });
 
 async function refresh() {
-  if (!document.querySelector("#evidence .run.running")) return;
+  if (!document.querySelector("#evidence .running, #repositories .building")) return;
   try {
-    const evidence = (await load("/")).getElementById("evidence");
-    if (evidence) document.getElementById("evidence").replaceWith(evidence);
+    const now = await load("/");
+    for (const id of ["evidence", "repositories"]) {
+      const section = now.getElementById(id);
+      if (section) document.getElementById(id).replaceWith(section);
+    }
   } catch {
     // The Perch can be out of reach for a moment; the next refresh asks again.
   }

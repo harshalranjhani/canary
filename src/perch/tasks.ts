@@ -6,6 +6,8 @@ export type Files = Record<string, string>;
 export type Task = {
   id: string;
   title: string;
+  /** The Owner's repository it came from, whose Cage it runs in. Hand-written Tasks have none. */
+  repository?: string;
   request: string;
   /** The repository as the agent finds it. */
   start: Files;

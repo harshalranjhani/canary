@@ -1,3 +1,4 @@
+import { eachOf } from "./each-of.ts";
 import type { ChangedFile, DetailedCommit, GitHub, Thread } from "./github.ts";
 import { saysWhatWasWanted, tellingWords } from "./wording.ts";
 
@@ -24,7 +25,6 @@ const FILES = 8;
 const BEST = 10;
 const FULL_REQUEST = 8; // telling words, which is more than a title usually has
 const MENTIONS = 3; // of the issues a vague message links to, how many to read
-const AT_ONCE = 16; // the connector allows 32
 
 /** Finds the commits of a repository that would make good Tasks. */
 export async function findCandidates(github: GitHub): Promise<Search> {
@@ -118,7 +118,7 @@ const PROSE = /\.(md|mdx|rst|adoc)$/i;
 const NOT_CODE = /\.(md|mdx|rst|adoc|txt|json|ya?ml|toml|lock|svg|png)$/i;
 
 /** By its path, as test runners do. A folder called "spec" often holds documents, so only code there counts. */
-function isTest({ filename }: ChangedFile) {
+export function isTest({ filename }: Pick<ChangedFile, "filename">) {
   return TEST_NAME.test(filename) || TEST_FOLDER.test(filename) || (SPEC_FOLDER.test(filename) && !NOT_CODE.test(filename));
 }
 
@@ -128,25 +128,4 @@ function linesOf(files: ChangedFile[]) {
 
 function count(n: number, thing: string) {
   return `${n} ${thing}${n === 1 ? "" : "s"}`;
-}
-
-/** Does the same to every item, a few at a time, and answers in their order. One failure ends it all. */
-async function eachOf<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  const queue = items.entries();
-  let failed = false;
-  await Promise.all(
-    Array.from({ length: AT_ONCE }, async () => {
-      for (const [i, item] of queue) {
-        if (failed) return;
-        try {
-          results[i] = await work(item);
-        } catch (error) {
-          failed = true;
-          throw error;
-        }
-      }
-    }),
-  );
-  return results;
 }

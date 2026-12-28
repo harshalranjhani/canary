@@ -1,7 +1,7 @@
 import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
-import type { Artifacts, Run } from "../perch/records.ts";
+import type { Artifacts, Repository, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 
 /** Text that is safe to put into a page as it is. */
@@ -47,9 +47,11 @@ export function notice(message: string, link?: { text: string; href: string }) {
   );
 }
 
-type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; controls: boolean };
+type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; repositories: Repository[] | false };
 
-export function page({ tasks, arms, runs, controls }: Evidence) {
+/** The page. The Owner's copy also has the repositories, and the controls. */
+export function page({ tasks, arms, runs, repositories }: Evidence) {
+  const controls = repositories !== false;
   const row = (task: Task, arm: Arm) => html`
 <tr>
 <th scope="row">${task.title}</th>
@@ -73,7 +75,13 @@ ${arms.map((arm) => html`
 ${controls && html`<section>
 <h2>Find tasks in a repository</h2>
 <form action="/candidates" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Find tasks</button></form>
-</section>`}
+</section>
+<section>
+<h2>Build the Cage for a repository</h2>
+<p>Canary works out how to install it and run its tests, and keeps the computer that worked. Every run of its tasks starts from that.</p>
+<form method="post" action="/repositories" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Build the Cage</button></form>
+</section>
+<section id="repositories">${repositories.map(repositoryItem)}</section>`}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
@@ -116,6 +124,24 @@ function noCandidates(repository: string, { read, leftOut }: Search) {
 function candidateItem(repository: string, { sha, title, date, reason }: Candidate) {
   return html`<li><a href="https://github.com/${repository}/commit/${sha}">${title}</a>
 <p>${date.slice(0, 10)} · ${reason}</p></li>`;
+}
+
+const BUILD_STATE = { building: "building", built: "ready", failed: "couldn't be built" };
+
+function repositoryItem({ name, state, note, output, built }: Repository) {
+  return html`<article class="${state}">
+<h3>${name}: ${BUILD_STATE[state]}</h3>
+${state === "building" && html`<p>Installing it and running its tests. This can take several minutes.</p>`}
+${state === "failed" && html`<p>${note}</p>`}
+${output && html`<details><summary>What the Cage printed</summary><pre>${output}</pre></details>`}
+${built && html`${state !== "built" && html`<p>Its runs still start from the last build that worked:</p>`}
+<dl>
+<div><dt>Install</dt> <dd><code>${built.install || "nothing to install"}</code></dd></div>
+<div><dt>Test</dt> <dd><code>${built.test}</code></dd></div>
+<div><dt>Checkpoint</dt> <dd>${built.checkpoint}</dd></div>
+</dl>
+<p><a href="/repositories/${name}/canary.yml">canary.yml</a></p>`}
+</article>`;
 }
 
 function square(run: Run) {

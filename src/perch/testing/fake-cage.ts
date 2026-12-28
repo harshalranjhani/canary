@@ -1,4 +1,5 @@
-import type { Cage, Job, JobResult } from "../cage.ts";
+import policy from "../../cage/network.json";
+import type { Cage, Job, JobResult, NetworkRule } from "../cage.ts";
 
 export type Script = {
   agent?: Partial<JobResult>;
@@ -7,6 +8,12 @@ export type Script = {
   hang?: boolean;
   /** What the platform says when it refuses the restore. */
   refuseRestore?: string;
+  /** What each try at building the Cage leaves, in order. */
+  builds?: Partial<JobResult>[];
+  /** What the platform says when it refuses the checkpoint. */
+  refuseCheckpoint?: string;
+  /** The Cage's network policy, if not the one the install sets. */
+  network?: NetworkRule[];
 };
 
 /** A Cage that answers from a script and keeps a log of what it was asked. */
@@ -32,8 +39,20 @@ export class FakeCage implements Cage {
     this.seen.push([...this.disk]);
   }
 
+  async checkpoint(name: string) {
+    this.log.push(`checkpoint ${name}`);
+    if (this.script.refuseCheckpoint) throw new Error(this.script.refuseCheckpoint);
+  }
+
+  async stayAwake() {}
+
+  async network() {
+    return this.script.network ?? policy.rules;
+  }
+
   async readResult(name: string): Promise<JobResult | null> {
     if (this.script.hang) return null;
+    if (name === "build") return { exit: 0, outputs: {}, ...this.script.builds!.shift() };
     const part = name.endsWith("agent") ? this.script.agent : this.script.check;
     return { exit: 0, outputs: {}, ...part };
   }
@@ -108,4 +127,20 @@ export const passing = (): Script => ({
     },
   },
   check: { outputs: { "target-exit": "0", "target-output": "2 pass", "before-exit": "0", "before-output": "7 pass" } },
+});
+
+/** Tries at building the Cage. Each goes right except for what it is told to leave instead. */
+export const builds = (...tries: Record<string, string>[]): Script => ({
+  ...passing(),
+  builds: tries.map((left) => ({
+    outputs: {
+      "agent-version": "2.1.286 (Claude Code)",
+      "install-exit": "0",
+      "install-output": "3 packages installed",
+      "test-exit": "0",
+      "test-output": "1 pass",
+      "broken-exit": "1",
+      ...left,
+    },
+  })),
 });

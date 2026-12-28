@@ -1,0 +1,11 @@
+{
+  "rules": [
+    { "include": "package-registries" },
+    {
+      "domain": "storage.googleapis.com",
+      "action": "allow",
+      "methods": ["GET"],
+      "paths": ["/proxy-golang-org-prod/*"]
+    }
+  ]
+}

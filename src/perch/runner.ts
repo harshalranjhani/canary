@@ -17,16 +17,9 @@ export type Finished = {
   testOutput: string;
 };
 
-/** What a Run is made of. */
-export type RunPlan = {
+/** What it takes to have the Cage do a job. */
+export type JobPlan = {
   cage: Cage;
-  checkpoint: string;
-  task: Task;
-  arm: Arm;
-  /** Where the Arm's Door is, as seen from a Sprite. */
-  baseUrl: string;
-  /** Names this Run's jobs in the Cage. */
-  name: string;
   pollMs: number;
   /** The longest to wait for a job, if not the job's own limit. */
   waitSeconds?: number;
@@ -34,8 +27,19 @@ export type RunPlan = {
   signal: AbortSignal;
 };
 
+/** What a Run is made of. */
+export type RunPlan = JobPlan & {
+  checkpoint: string;
+  task: Task;
+  arm: Arm;
+  /** Where the Arm's Door is, as seen from a Sprite. */
+  baseUrl: string;
+  /** Names this Run's jobs in the Cage. */
+  name: string;
+};
+
 /** For each of the two test commands. Code that hangs its tests has failed them. */
-const TESTS_SECONDS = 5 * 60;
+export const TESTS_SECONDS = 5 * 60;
 const scripts = join(import.meta.dir, "../cage");
 
 /** One Arm attempts one Task once, in a Cage restored for it. */
@@ -97,7 +101,7 @@ async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
   const { maxTurns, seconds, maxOutputTokens } = arm.settings;
   return {
     name: `${name}-agent`,
-    files: inWork(task.start),
+    files: under("start", task.start),
     script: await Bun.file(join(scripts, "agent.sh")).text(),
     seconds: seconds + 60,
     env: {
@@ -124,7 +128,7 @@ async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
 async function checkJob({ name, task }: RunPlan): Promise<Job> {
   return {
     name: `${name}-check`,
-    files: inWork({ ...olderTests(task), ...task.tests }),
+    files: under("work", { ...olderTests(task), ...task.tests }),
     script: await Bun.file(join(scripts, "check.sh")).text(),
     seconds: 2 * TESTS_SECONDS + 60,
     env: { TESTS_SECONDS: String(TESTS_SECONDS), TARGET_CHECK: targetCheck(task), BEFORE_CHECK: beforeCheck(task) },
@@ -147,8 +151,8 @@ function testCommand(task: Task, tests: string[]) {
   return [task.testCommand, ...tests.map((name) => `'${name.replaceAll("'", `'\\''`)}'`)].join(" ");
 }
 
-function inWork(files: Files): Files {
-  return Object.fromEntries(Object.entries(files).map(([path, text]) => [`work/${path}`, text]));
+function under(folder: string, files: Files): Files {
+  return Object.fromEntries(Object.entries(files).map(([path, text]) => [`${folder}/${path}`, text]));
 }
 
 function section(command: string, outputs: Record<string, string>, which: string) {
@@ -156,7 +160,7 @@ function section(command: string, outputs: Record<string, string>, which: string
 }
 
 /** Starts a job in the Cage and waits for its result. */
-async function doJob(run: RunPlan, job: Job): Promise<JobResult> {
+export async function doJob(run: JobPlan, job: Job): Promise<JobResult> {
   await run.cage.startJob(job);
   const deadline = Date.now() + (run.waitSeconds ?? job.seconds) * 1000;
   let missed = 0;

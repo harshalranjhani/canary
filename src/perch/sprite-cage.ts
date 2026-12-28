@@ -18,11 +18,24 @@ export function spriteCage(sprite: string): Cage {
     return stdout as string;
   }
 
+  const stayAwake = async (seconds: number) => void (await spriteEnv("keep-awake", "--for", hold(seconds)));
+
   return {
+    stayAwake,
+
     async restore(checkpoint) {
       // Restoring a sleeping Cage fails and leaves it unusable for two minutes, so wake it first.
       await exec(`sprite-env keep-awake --for ${hold(60)}`);
       await spriteEnv("sprite", "restore", sprite, checkpoint);
+    },
+
+    async checkpoint(name) {
+      await exec('rm -rf "$HOME/.canary"');
+      await spriteEnv("sprite", "checkpoint", sprite, name);
+    },
+
+    async network() {
+      return JSON.parse(await exec("sprite-env policy network get")).rules;
     },
 
     async startJob(job) {
@@ -38,7 +51,7 @@ export function spriteCage(sprite: string): Cage {
         await exec(`printf %s "$@" >> "${folder}/job.b64"`, ...packed.slice(i, i + ARGUMENTS));
 
       // Both Sprites are held: background work alone keeps neither awake.
-      await spriteEnv("keep-awake", "--for", hold(job.seconds));
+      await stayAwake(job.seconds);
       await exec(
         `sprite-env keep-awake --for ${hold(job.seconds)} &&
          { setsid nohup bun "${folder}/job.ts" "${folder}" >"${folder}/log" 2>&1 </dev/null & }`,

@@ -2,9 +2,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+export const SUBMODULE = "1".repeat(40);
+
 export type Commit = {
   message: string;
-  /** What each file holds after the commit; null deletes it. */
+  /** What each file holds after the commit; null deletes it, and SUBMODULE puts another repository there. */
   files: Record<string, string | null>;
   /** Commits made on a branch and brought in by this one, which is then a merge. */
   branch?: Commit[];
@@ -14,6 +16,7 @@ export type Commit = {
 
 export type Repository = {
   name: string;
+  isPrivate?: boolean;
   /** Oldest first. */
   commits: Commit[];
   /** Issues and pull requests, by number. */
@@ -31,14 +34,17 @@ type Detail = {
 
 /** GitHub's API for one repository: a real git repository is made from the commits, and git says what each changed. */
 export function fakeGitHub(repository: Repository) {
-  const { details, pulls } = build(repository.commits);
-  const { name, issues = {}, refuses } = repository;
+  const { details, pulls, head } = build(repository.commits);
+  const { name, issues = {}, isPrivate = false, refuses } = repository;
   const issue = (n: number) => {
     const { pull, ...text } = issues[n]!;
     return { number: n, ...text, ...(pull && { pull_request: {} }) };
   };
 
   return (path: string, query: URLSearchParams): Response => {
+    if (path === `/repos/${name}`) return Response.json({ private: isPrivate, default_branch: "main" });
+    // GitHub sends whoever wants a tarball on to another host.
+    if (path === "/codeload") return new Response(new Uint8Array(head!.tarball));
     const [, asked, rest] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(.+)$/) ?? [];
     const missing = Response.json({ message: "Not Found" }, { status: 404 });
     if (asked !== name || !rest) return missing;
@@ -49,6 +55,13 @@ export function fakeGitHub(repository: Repository) {
       const from = (Number(query.get("page") ?? 1) - 1) * size;
       return Response.json(details.slice(from, from + size).map(({ files, ...listed }) => listed));
     }
+    if (head && rest === `tarball/${details[0]!.sha}`)
+      return new Response(null, { status: 302, headers: { location: `/github/codeload` } });
+    if (head && rest === `git/trees/${head.tree}`)
+      return Response.json({ truncated: false, tree: head.entries.map(({ content, ...entry }) => entry) });
+    const blob = head?.entries.find(({ sha }) => rest === `git/blobs/${sha}`);
+    if (blob) return Response.json({ encoding: "base64", content: blob.content });
+    if (rest === "commits/main") return Response.json({ ...details[0], commit: { ...details[0]!.commit, tree: { sha: head!.tree } } });
     const [kind, id, more] = rest.split("/");
     if (kind === "issues" && issues[Number(id)]) return Response.json(issue(Number(id)));
     const detail = details.find((d) => d.sha === id);
@@ -81,18 +94,25 @@ function build(commits: Commit[]) {
       // A merge starts from its first parent, so it is told what the branch changed.
       const files = Object.assign({}, ...(commit.branch ?? []).map((made) => made.files), commit.files);
       for (const [path, text] of Object.entries<string | null>(files))
-        script += text === null ? `D ${path}\n` : `M 100644 inline ${path}\n${data(text)}`;
+        if (text === SUBMODULE) script += `M 160000 ${SUBMODULE} ${path}\n`;
+        else script += text === null ? `D ${path}\n` : `M 100644 inline ${path}\n${data(text)}`;
       if (commit.pull) pullByMark.set(mark, commit.pull);
       return mark;
     };
     commits.reduce((tip, commit) => write(commit, tip, "main"), 0);
     git(["init", "--quiet", "--bare"]);
-    if (!commits.length) return { details: [], pulls };
+    if (!commits.length) return { details: [], pulls, head: null };
     git(["fast-import", "--quiet", "--force", `--export-marks=${join(dir, "marks")}`], script);
     for (const [, made, sha] of readFileSync(join(dir, "marks"), "utf8").matchAll(/^:(\d+) (\w+)$/gm))
       if (pullByMark.has(Number(made))) pulls.set(sha!, pullByMark.get(Number(made))!);
     const log = ["log", "main", "--diff-merges=first-parent", "--raw", "--numstat", "--no-renames"];
-    return { details: git([...log, "--format=%x1e%H%x1f%P%x1f%cI%x1f%B%x1f"]).split("\x1e").slice(1).map(readCommit), pulls };
+    const entries = [...git(["ls-tree", "-r", "main"]).matchAll(/^(\d+) (\w+) (\w+)\t(.+)$/gm)].map(([, mode, type, sha, path]) => ({
+      ...{ mode: mode!, type: type!, sha: sha!, path: path! },
+      content: type === "blob" ? Buffer.from(git(["cat-file", "blob", sha!])).toString("base64") : "",
+    }));
+    const tarball = Bun.spawnSync(["git", "-C", dir, "archive", "--format=tar.gz", "--prefix=owner-repository/", "main"]).stdout;
+    const head = { tree: git(["rev-parse", "main^{tree}"]).trim(), entries, tarball };
+    return { head, details: git([...log, "--format=%x1e%H%x1f%P%x1f%cI%x1f%B%x1f"]).split("\x1e").slice(1).map(readCommit), pulls };
   } finally {
     rmSync(dir, { recursive: true });
   }

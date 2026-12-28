@@ -247,5 +247,5 @@ There is no prior art in this repository; these are its first tests. Bun's built
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
   - A Sprite idles 30 seconds after its last connection, and its background processes are paused until something wakes it (spec.md, item 2). A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
-- **Still unproven**, and deciding the design: connector access by label; Deepgram text-to-speech through its connector.
+- **Still unproven**, and deciding the design: Deepgram text-to-speech through its connector.
 - No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.

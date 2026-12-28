@@ -29,18 +29,29 @@ export function tempRecords() {
   return join(dir, "records.sqlite");
 }
 
-type Connected = { openrouter: boolean; repository?: Repository; github: "connected" | "missing" | "restricted" };
+/** What Canary's own agent answers, in order, and which upstream answers for it. */
+type Proposals = { answers: object[]; upstream?: string; asked: string[] };
+
+type Connected = { openrouter: boolean; proposals: Proposals; repository?: Repository; github: "connected" | "missing" | "restricted" };
 
 /** The platform's connector gateway, and GitHub behind it. */
-function fakeGateway({ openrouter, repository, github }: Connected) {
+function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
   const answer = repository && fakeGitHub(repository);
   const server = Bun.serve({
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const { pathname, searchParams, origin } = new URL(request.url);
       if (pathname.startsWith("/github/") && answer) return answer(pathname.slice("/github".length), searchParams);
+      if (pathname === "/openrouter/v1/messages") {
+        const { model, provider, messages } = (await request.json()) as any;
+        proposals.asked.push(messages[0].content);
+        if (JSON.stringify(provider) !== '{"only":["stepfun/fp8"],"allow_fallbacks":false}')
+          return Response.json({ error: { message: "not pinned" } }, { status: 400 });
+        const text = JSON.stringify(proposals.answers.shift());
+        return Response.json({ model, provider: proposals.upstream ?? "StepFun", content: [{ type: "text", text }] });
+      }
       const connections = [
-        openrouter && { provider: "openrouter", gateway_base_url: "http://gateway.test/openrouter/abc" },
+        openrouter && { provider: "openrouter", gateway_base_url: `${origin}/openrouter` },
         github === "connected" && { provider: "github", gateway_base_url: `${origin}/github` },
       ];
       return Response.json({
@@ -68,6 +79,11 @@ export type Setup = {
   /** The repository GitHub has. */
   repository?: Repository;
   github?: Connected["github"];
+  /** The commands Canary's own agent proposes, one pair for each time it is asked. */
+  proposals?: object[];
+  /** The upstream that answers Canary's own agent. */
+  upstream?: string;
+  tasks?: Task[];
   waitSeconds?: number;
 };
 
@@ -77,22 +93,26 @@ export function perchWith({
   connected = true,
   repository,
   github = "connected",
+  proposals = [],
+  upstream,
+  tasks = [GREET],
   waitSeconds,
 }: Setup) {
+  const asked: string[] = [];
   const cage = new FakeCage(script);
   const perch = startPerch({
     cage,
-    bridge: fakeGateway({ openrouter: connected, repository, github }),
+    bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github }),
     records,
     checkpoint: "built",
-    tasks: [GREET],
+    tasks,
     pagePort: 0,
     ownerPort: 0,
     pollMs: 1,
     waitSeconds,
   });
   cleanups.push(() => perch.stop());
-  return { cage, perch, browser: new Browser(perch) };
+  return { cage, perch, asked, browser: new Browser(perch) };
 }
 
 /** What the page shows, read the way a person would: squares, and what opens from them. */
@@ -125,6 +145,28 @@ class Browser {
         ([, item]) => readable(item!).trim(),
       );
     return { status: response.status, html, text: readable(html), best: list("The best"), others: list("The others") };
+  }
+
+  /** Asks, from the Owner's copy of the page, for the Cage to be built for a repository. */
+  async askForBuild(repository: string) {
+    const form = (await this.home("owner")).match(/<form method="post" action="(\/repositories)".*?<input name="([^"]+)"/s);
+    if (!form) throw new Error("the Owner has nowhere to name a repository");
+    return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: new URLSearchParams({ [form[2]!]: repository }) });
+  }
+
+  /** Waits until no Cage is being built, and gives what the Owner then reads about the repositories. */
+  async built() {
+    for (let i = 0; i < 1000; i++) {
+      const section = (await this.home("owner")).match(/<section id="repositories">.*?<\/section>/s)?.[0] ?? "";
+      const text = readable(section);
+      if (section.includes("<h3>") && !text.includes(": building")) return text;
+      await Bun.sleep(5);
+    }
+    throw new Error("the build never finished");
+  }
+
+  async canaryYml(repository: string) {
+    return (await fetch(new URL(`/repositories/${repository}/canary.yml`, this.perch.owner))).text();
   }
 
   async squares() {

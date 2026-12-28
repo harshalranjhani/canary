@@ -57,9 +57,9 @@ test("the Cage is restored before every Run, and holds the commit's tests only a
   expect(await browser.settled()).toHaveLength(2);
 
   expect(cage.log).toEqual(["restore built", "agent", "check", "restore built", "agent", "check"]);
-  const start = ["work/greet.ts", "work/farewell.test.ts"];
+  const start = ["start/greet.ts", "start/farewell.test.ts"];
   expect(cage.seen[2]).toEqual(start);
-  expect(cage.seen[3]).toEqual([...start, "work/greet.test.ts"]);
+  expect(cage.seen[3]).toEqual([...start, "work/farewell.test.ts", "work/greet.test.ts"]);
 });
 
 test("the agent is pinned to its upstream and limited in time and turns", async () => {
@@ -71,7 +71,7 @@ test("the agent is pinned to its upstream and limited in time and turns", async 
   expect(Number(env.MAX_TURNS)).toBe(30);
   expect(Number(env.AGENT_SECONDS)).toBe(900);
   expect(seconds).toBeGreaterThan(900);
-  expect(env.ANTHROPIC_BASE_URL).toBe("http://gateway.test/openrouter/abc");
+  expect(env.ANTHROPIC_BASE_URL).toEndWith("/openrouter");
   expect(JSON.parse(env.CLAUDE_CODE_EXTRA_BODY!)).toEqual({
     provider: { only: ["stepfun/fp8"], allow_fallbacks: false },
   });
