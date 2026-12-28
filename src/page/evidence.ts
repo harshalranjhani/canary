@@ -29,7 +29,7 @@ ${nights.length > 0 && lastNight(nights.at(-1)!, runs)}
 ${runs.length === 0 && html`<p>No runs yet.</p>`}
 ${runs.length > 0 && html`<p class="faint">Each square is one run: an agent attempting one task once. ${
     tasks.some((task) => "withheld" in task)
-      ? "Open one to see how it ended. A task from a private repository has a number for its name, and what was asked, done and printed is for its owner only."
+      ? "Open one to see how it ended. A task from a private repository has a number for its name, and what was asked, done and printed is for the Owner only."
       : "Open one to see what it was asked, what it did and what the tests said."
   }</p>
 <ul class="key"><li><span class="run passed"></span> Passed</li><li><span class="run failed"></span> Failed</li><li><span class="run running"></span> Still going</li>

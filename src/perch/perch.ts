@@ -13,7 +13,7 @@ import { GitHub, GitHubError, isRepositoryName, ownRepositories } from "./github
 import { likelyCost, planNight, stillFits } from "./planner.ts";
 import type { NightSchedule } from "./schedule.ts";
 import { Records, type Drill, type Night, type Run, type Setup, type ToSetUp } from "./records.ts";
-import { asVisitorsSee, type Shown } from "./outcomes.ts";
+import { asVisitorsSee, type Readable } from "./outcomes.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
 import { prove } from "./prover.ts";
@@ -181,7 +181,7 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** The Song of the last Night that ended, as long as it says what the page says now. */
-  function songNow(shown: Shown, nights: Night[], found: ReturnType<typeof findings>) {
+  function songNow(shown: Readable, nights: Night[], found: ReturnType<typeof findings>) {
     const night = nights.findLast(({ state }) => state !== "running");
     return night && shown.songWords(night.id) === wordsOf({ ...found, night }) ? night.id : null;
   }
@@ -309,10 +309,16 @@ export function startPerch(options: PerchOptions): Perch {
 
   /** Asks GitHub whether a repository is private now. Asked before more is read of it, and before each Night. */
   async function lookAtRepository(github: GitHub) {
-    sawRepository(github, (await github.about()).private);
+    try {
+      sawRepository(github, (await github.about()).private);
+    } catch (error) {
+      // Gone, renamed or out of sight: whatever it is now, it isn't known to be public.
+      if (error instanceof GitHubError && error.status === 404) sawRepository(github, true);
+      throw error;
+    }
   }
 
-  /** A Night can do without GitHub; what it said last then stands. */
+  /** A Night can do without GitHub; when it can't be asked, what it said last stands. */
   async function lookAtRepositories() {
     const names = records.repositories().map(({ name }) => name);
     const trouble = (error: unknown) => console.error("Asking whether a repository is private:", error);
@@ -591,7 +597,7 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** Everything seen so far, and what it comes to. */
-  function findings(shown: Shown = records) {
+  function findings(shown: Readable = records) {
     const [tasks, arms, runs] = [shown.tasks(), shown.arms(), shown.runs()];
     const budget = nightlyBudget();
     // Each Arm attempts each Task of the plan once.
@@ -620,7 +626,7 @@ export function startPerch(options: PerchOptions): Perch {
     return html(page({ ...found, nights, song, mayDrill, repositories: shown.repositories(), proofs: shown.proofs(), owner }));
   }
 
-  function showDrill(shown: Shown, request: Bun.BunRequest<"/drills/:id">) {
+  function showDrill(shown: Readable, request: Bun.BunRequest<"/drills/:id">) {
     const found = shown.drills().find(({ id }) => id === Number(request.params.id));
     if (!found) return html(notice("There is no such drill."), 404);
     const itsRuns = shown.drillRuns().filter((run) => run.drill === found.id);
@@ -634,7 +640,7 @@ export function startPerch(options: PerchOptions): Perch {
     return html(drillPage({ ...asItWas(found, itsRuns, Date.now() - began), tasks, replayed }));
   }
 
-  function showDrillRun(shown: Shown, id: string) {
+  function showDrillRun(shown: Readable, id: string) {
     const run = shown.drillRuns().find((one) => one.id === Number(id));
     if (!run) return html(notice("There is no such run."), 404);
     const task = shown.tasks().find((t) => t.id === run.task)!;
@@ -642,7 +648,7 @@ export function startPerch(options: PerchOptions): Perch {
     return html(runPage({ run, task, arm: weaker, artifacts: shown.drillArtifacts(run.id), drill: run.drill }));
   }
 
-  function showRun(shown: Shown, id: string) {
+  function showRun(shown: Readable, id: string) {
     const run = shown.run(Number(id));
     if (!run) return html(notice("There is no such run."), 404);
     const task = shown.tasks().find((t) => t.id === run.task)!;
@@ -650,15 +656,15 @@ export function startPerch(options: PerchOptions): Perch {
     return html(runPage({ run, task, arm, artifacts: shown.artifacts(run.id), drill: null }));
   }
 
-  function playSong(shown: Shown, { params, headers }: Bun.BunRequest<"/songs/:night">) {
+  function playSong(shown: Readable, { params, headers }: Bun.BunRequest<"/songs/:night">) {
     const audio = shown.songAudio(Number(params.night));
     return audio ? inParts(audio, "audio/mpeg", headers.get("range")) : html(notice("There is no such song."), 404);
   }
 
   /** What Canary worked out for a repository, as a file anyone who may see it can keep. */
-  function canaryYml(shown: Shown, { params }: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) {
+  function canaryYml(shown: Readable, { params }: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) {
     const name = `${params.owner}/${params.name}`;
-    const built = shown.repositories().find((one) => one.name.toLowerCase() === name.toLowerCase())?.built;
+    const built = shown.repository(name)?.built;
     if (!built) return html(notice("There is no such file. It comes with a Cage built for the repository."), 404);
     const { install, test, agent, commit, checkpoint, at } = built;
     const text = Bun.YAML.stringify({ repository: name, install, test, agent, commit, checkpoint, built: at }, null, 2);
@@ -677,7 +683,7 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** What both services have, each made from what its readers may see. */
-  const reading = (shown: Shown) => ({
+  const reading = (shown: Readable) => ({
     "/runs/:id": { GET: (request: Bun.BunRequest<"/runs/:id">) => showRun(shown, request.params.id) },
     "/songs/:night": { GET: (request: Bun.BunRequest<"/songs/:night">) => playSong(shown, request) },
     "/drills/:id": { GET: (request: Bun.BunRequest<"/drills/:id">) => showDrill(shown, request) },
@@ -702,8 +708,8 @@ export function startPerch(options: PerchOptions): Perch {
       "/": {
         GET: async () => {
           const { schedule, sharing } = options;
-          const seen = [readPlatform(() => schedule.read()), readPlatform(() => sharing.read())] as const;
-          return showPage({ schedule: await seen[0], sharing: await seen[1] });
+          const [time, who] = await Promise.all([readPlatform(() => schedule.read()), readPlatform(() => sharing.read())]);
+          return showPage({ schedule: time, sharing: who });
         },
       },
       "/setup": { GET: showSetup, POST: ownersOwn(startSetup) },

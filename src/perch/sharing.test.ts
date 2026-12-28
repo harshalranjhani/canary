@@ -198,3 +198,16 @@ test("the Owner reads which repositories Visitors would see only the outcomes of
   expect((await (await watching(true)).browser.sharing()).text).toContain(`Of ${NAME}, which is private, Visitors see outcomes only`);
   expect((await (await watching(false)).browser.sharing()).text).not.toContain("outcomes only");
 });
+
+test("a repository that GitHub no longer shows counts as private, and one it can't be asked about stays as it was", async () => {
+  const { browser, repository, connectors } = await watching(false);
+  repository.refuses = { status: 502, message: "Bad Gateway" };
+  await browser.nightOn("2026-12-27");
+  connectors.github = "missing";
+  await browser.nightOn("2026-12-28");
+  expect(await browser.home()).toContain(TITLE);
+  connectors.github = "connected";
+  repository.refuses = { status: 404, message: "Not Found" };
+  await browser.nightOn("2026-12-29");
+  expect(await browser.home()).not.toContain(TITLE);
+});

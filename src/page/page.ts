@@ -279,7 +279,7 @@ export function runPage({ run, task, arm, artifacts, drill }: Opened) {
 ${drill && html`<p>Part of a drill, so it counts towards nothing.</p>`}
 ${run.cause && html`<p>${WHY[run.cause]} ${run.note}</p>`}
 ${artifacts && numbers(run)}
-${"withheld" in task ? html`<p>The repository is private, so what was asked, done and printed is for its owner only.</p>` : asked(task)}
+${"withheld" in task ? html`<p>The repository is private, so what was asked, done and printed is for the Owner only.</p>` : asked(task)}
 ${artifacts && html`
 <h3>Transcript</h3>
 ${transcript(artifacts.transcript)}

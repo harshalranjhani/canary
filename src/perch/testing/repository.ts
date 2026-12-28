@@ -38,7 +38,7 @@ type Detail = {
 export function fakeGitHub(repository: Repository) {
   const { dir, details, pulls } = build(repository.commits);
   const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args]).stdout;
-  const { name, issues = {}, others = [], refuses } = repository;
+  const { name, issues = {}, others = [] } = repository;
   // A test can change it while the Perch runs.
   const isPrivate = () => repository.isPrivate ?? false;
   const issue = (n: number) => {
@@ -52,14 +52,16 @@ export function fakeGitHub(repository: Repository) {
       const all = [name, ...others].map((full_name) => ({ full_name, private: full_name === name && isPrivate() }));
       return Response.json(paged(all, query));
     }
-    if (path === `/repos/${name}`) return Response.json({ private: isPrivate(), default_branch: "main" });
+    const { refuses } = repository;
+    const refusal = refuses && Response.json({ message: refuses.message }, { status: refuses.status, headers: { location: "https://api.github.test/" } });
+    if (path === `/repos/${name}`) return refusal ?? Response.json({ private: isPrivate(), default_branch: "main" });
     // GitHub sends whoever wants a tarball on to another host.
     if (path === "/codeload")
       return new Response(new Uint8Array(git("archive", "--format=tar.gz", "--prefix=owner-repository/", query.get("commit")!)));
     const [, asked, rest] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(.+)$/) ?? [];
     const missing = Response.json({ message: "Not Found" }, { status: 404 });
     if (asked !== name || !rest) return missing;
-    if (refuses) return Response.json({ message: refuses.message }, { status: refuses.status, headers: { location: "https://api.github.test/" } });
+    if (refusal) return refusal;
     if (rest === "commits") {
       if (!details.length) return Response.json({ message: "Git Repository is empty." }, { status: 409 });
       return Response.json(paged(details, query).map(({ files, ...listed }) => listed));
