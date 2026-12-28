@@ -1,9 +1,8 @@
 import { expect, setSystemTime, test } from "bun:test";
-import { CURRENT, type Arm } from "./arms.ts";
+import { CURRENT, PREVIOUS, type Arm } from "./arms.ts";
 import { passing, stream, type Script } from "./testing/fake-cage.ts";
 import { GREET, perchWith, readable, tempRecords } from "./testing/harness.ts";
 
-const PREVIOUS: Arm = { ...CURRENT, id: "previous", model: "deepseek/deepseek-v4.1-flash-1017" };
 const THIRD: Arm = { ...CURRENT, id: "third", model: "deepseek/deepseek-v4.1-flash-0901" };
 const ARMS = [CURRENT, PREVIOUS, THIRD];
 const WAVE = { ...GREET, id: "wave", title: "Wave as well" };
@@ -119,9 +118,10 @@ test("a Night cut off by a restart is shown as incomplete, and the next one runs
 });
 
 test("a Night whose Door isn't connected is shown as incomplete, and says what is missing", async () => {
-  const { browser, cage } = perchWith({ connected: false });
+  const { browser, cage, checkpoints } = perchWith({ connected: false });
   expect(await browser.nightOn("2026-12-29")).toBe("Night of 29 Dec: 1 run planned within $5.00, 0 begun. Incomplete. OpenRouter isn't connected.");
   expect(cage.log).toEqual([]);
+  expect(checkpoints).toHaveLength(1);
 });
 
 test("a Night belongs to the day it began where the Owner is", async () => {
@@ -146,4 +146,23 @@ test("a Visitor can't start a Night, and with no Tasks there is none to start", 
   expect(await browser.lastNight()).toBe("");
   const empty = perchWith({ tasks: [] });
   expect((await empty.browser.askForNight()).status).toBe(409);
+});
+
+test("one Run that cost far too much holds its Task back for a week, and the others not at all", async () => {
+  const { browser, cage } = perchWith({ tasks: TASKS, arms: [CURRENT, PREVIOUS], nightlyBudget: 0.4, script: costing(0.04) });
+  cage.scriptFor = (run) => (run === 0 ? costing(0.5) : undefined);
+  expect(await browser.nightOn("2026-12-10")).toContain("1 begun. The rest no longer fit the budget.");
+  for (let day = 11; day <= 18; day++) await browser.nightOn(`2026-12-${day}`);
+  const nights = await attempted(browser);
+  expect(nights[1]).toContain("wave");
+  expect(nights[2]).toContain("bow");
+  expect(nights.slice(1, 6).flat()).not.toContain("greet-by-name");
+  expect(nights.slice(6).flat()).toContain("greet-by-name");
+});
+
+test("a Run whose cost was never learnt is taken to have cost what was expected", async () => {
+  const { browser, cage } = perchWith({ tasks: TASKS, nightlyBudget: 0.3, script: costing(0.1) });
+  await browser.nightOn("2026-12-10");
+  cage.scriptFor = (run) => (run === 3 ? { refuseRestore: "sprite_not_running" } : run === 4 ? costing(0.15) : undefined);
+  expect(await browser.nightOn("2026-12-11")).toBe("Night of 11 Dec: 3 runs planned within $0.30, 2 begun. The rest no longer fit the budget.");
 });

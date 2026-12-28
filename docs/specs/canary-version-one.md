@@ -159,7 +159,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 - **Prover.** Given a Task, runs it three times in two states with no model, and returns proven or rejected with a reason.
 - **Cage driver.** The only module that talks to the Cage. Its interface is: build and checkpoint, restore, start a job, read a job's result. It hides the ten-minute exec limit by starting the job in the background and polling for a result file, and holds the Cage awake while a job runs. It wakes the Cage before restoring it, and takes a command's exit status from the JSON answer (spec.md, item 2).
 - **Runner.** Given a Task and an Arm, produces a Run: restore, place the start state, start the agent unattended with limits on time and turns, copy the commit's tests in, run the check, collect the outcome, the artifacts and the numbers.
-- **Night planner.** Given the Tasks, the Arms and the budget, decides which Runs happen tonight, rotating Tasks to stay inside the budget and running the full set weekly.
+- **Night planner.** Given the Tasks, the Arms and the budget, decides which Runs happen tonight, rotating Tasks to stay inside the budget so that the full set is run within a week where the budget allows it.
 - **Cause reader.** Given a failed Run's artifacts, files it under exactly one cause. Environment failures ("ours") are decided from the evidence of the environment, not by a model.
 - **Verdict.** A pure function from Runs and a Baseline to Singing, Quiet or Asleep, with the sentence, the flipped Tasks and the Nights-to-confirm figure. No I/O.
 - **Records.** One SQLite file on the Perch, checkpointed after each Night.

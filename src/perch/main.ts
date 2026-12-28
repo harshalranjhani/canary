@@ -14,13 +14,21 @@ if (!(nightlyBudget > 0)) throw new Error("CANARY_BUDGET is a number of dollars.
 
 /** Where the Owner is, by the schedule that starts each Night (scripts/schedule-nights.sh). */
 async function scheduledZone() {
-  const { when } = JSON.parse(await spriteEnv("automation", "get", "canary-night")).data;
-  return (when.timezone as string | null) ?? "UTC";
+  for (let tries = 1; ; tries++) {
+    try {
+      const { when } = JSON.parse(await spriteEnv("automation", "get", "canary-night")).data;
+      return (when.timezone as string | null) ?? "UTC";
+    } catch (error) {
+      if (String(error).includes('"not_found"')) {
+        console.error("No Night is scheduled, so days are counted in UTC.");
+        return "UTC";
+      }
+      // A guess would put Nights on the wrong day.
+      if (tries === 5) throw error;
+      await Bun.sleep(2000);
+    }
+  }
 }
-const timeZone = await scheduledZone().catch((error) => {
-  console.error("No Night is scheduled, so days are counted in UTC:", error.message);
-  return "UTC";
-});
 
 const perch = startPerch({
   cage: spriteCage(CANARY_CAGE),
@@ -30,7 +38,7 @@ const perch = startPerch({
   tasks: await readTasks(join(import.meta.dir, "../../tasks")),
   arms: [CURRENT, PREVIOUS, CHEAPEST],
   nightlyBudget,
-  timeZone,
+  timeZone: await scheduledZone(),
   checkpointPerch: async () => void (await spriteEnv("checkpoint", "create", "--comment", "After a night")),
   pagePort: Number(PAGE_PORT ?? 8080),
   ownerPort: Number(OWNER_PORT ?? 8081),

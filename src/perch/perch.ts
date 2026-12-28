@@ -51,6 +51,15 @@ const CLOSING_SECONDS = 60;
 /** Where each connector a Run needs is, by name. */
 type Doors = Map<string, string>;
 
+/** What it takes to carry out a Night. */
+type NightPlan = Pick<Night, "id" | "date" | "budget" | "plan"> & {
+  tasks: Task[];
+  arms: Arm[];
+  doors: Doors;
+  /** What to say of a connector that isn't there, without which no Run can be made. */
+  missing: string | null;
+};
+
 /** Starts the Perch's two services: the page, and the Owner's copy of it with controls. */
 export function startPerch(options: PerchOptions): Perch {
   const records = new Records(options.records);
@@ -119,15 +128,15 @@ export function startPerch(options: PerchOptions): Perch {
     const plan = planNight({ tasks, arms, runs: records.runs(), budget });
     const date = today();
     const id = records.beginNight({ date, budget, plan });
-    if (missing) records.endNight(id, { state: "incomplete", note: missing });
-    else void carryOutNight({ id, date, budget, plan }, tasks, arms, doors);
+    void carryOutNight({ id, date, budget, plan, tasks, arms, doors, missing });
     return Response.redirect("/", 303);
   }
 
-  async function carryOutNight(night: Pick<Night, "id" | "date" | "budget" | "plan">, tasks: Task[], arms: Arm[], doors: Doors) {
+  async function carryOutNight(night: NightPlan) {
     let end: Pick<Night, "state" | "note">;
     try {
-      end = { state: "finished", note: await makeRuns(night, tasks, arms, doors) };
+      if (night.missing) throw new Error(night.missing);
+      end = { state: "finished", note: await makeRuns(night) };
     } catch (error) {
       end = { state: "incomplete", note: error instanceof Error ? error.message : String(error) };
     }
@@ -139,10 +148,10 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   /** Makes a Night's Runs one after another, and says why if it left any out. */
-  async function makeRuns({ id, date, budget, plan }: Pick<Night, "id" | "date" | "budget" | "plan">, tasks: Task[], arms: Arm[], doors: Doors) {
+  async function makeRuns({ id, date, budget, plan, tasks, arms, doors }: NightPlan) {
     if (plan.length === 0) return "Not one task fits this budget.";
     for (const [i, planned] of plan.entries()) {
-      if (!stillFits(plan.slice(i), arms, records.runs(), { id, budget })) return "The rest no longer fit the budget.";
+      if (!stillFits(id, plan.slice(i), { arms, runs: records.runs(), budget })) return "The rest no longer fit the budget.";
       const task = tasks.find((t) => t.id === planned.task)!;
       const arm = arms.find((a) => a.id === planned.arm)!;
       await makeRun(task, arm, doors, { date, night: id });
@@ -243,18 +252,18 @@ export function startPerch(options: PerchOptions): Perch {
     const arms = records.arms();
     const runs = records.runs();
     const budget = options.nightlyBudget;
-    const plan = planNight({ tasks, arms, runs, budget });
+    // Each Arm attempts each Task of the plan once.
+    const tasksTonight = planNight({ tasks, arms, runs, budget }).length / arms.length;
     const found = verdict({
       // No drill is recorded yet, so none of these is one.
       runs: runs.map((run) => ({ ...run, night: run.date, drill: false })),
       backfill: [],
       arms,
       tasks,
-      // Each Arm attempts each Task of the plan once.
-      runsPerNight: plan.length / arms.length,
+      runsPerNight: tasksTonight,
     });
     const owner = controls ? { repositories: records.repositories(), proofs: records.proofs() } : null;
-    return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight: plan.length / arms.length, owner }));
+    return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight, owner }));
   }
 
   function showRun(id: string) {

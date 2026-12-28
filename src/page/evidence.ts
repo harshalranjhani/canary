@@ -1,4 +1,5 @@
 import { describe, type Arm } from "../perch/arms.ts";
+import type { Planned } from "../perch/planner.ts";
 import type { Night, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 import { BASELINE_NIGHTS, day, LEAST_POINTS, percent, tally, type Tally, type Verdict } from "../perch/verdict.ts";
@@ -27,7 +28,7 @@ ${nights.length > 0 && lastNight(nights.at(-1)!, runs)}
 ${runs.length === 0 && html`<p>No runs yet.</p>`}
 ${runs.length > 0 && html`<p class="faint">Each square is one run: an agent attempting one task once. Open one to see what it was asked, what it did and what the tests said.</p>
 <ul class="key"><li><span class="run passed"></span> Passed</li><li><span class="run failed"></span> Failed</li><li><span class="run running"></span> Still going</li>
-${KEY.map(([look, text]) => notMade.some((one) => one.look === look) && html`<li><span class="run ${look}"></span> ${text}</li>`)}
+${NOT_MADE.map(([kind, text]) => notMade.some((one) => one.look === kind) && html`<li><span class="run ${kind}"></span> ${text}</li>`)}
 ${verdict.baselines.length > 0 && html`<li><span class="swatch"></span> Within ${LEAST_POINTS} points either side of the baseline</li>`}</ul>`}
 ${shown.map((one) => watched({ ...one, notMade: notMade.filter(({ arm }) => arm === one.arm.id) }, tasks, dates, nights, controls))}
 ${ours.length > 0 && html`<details${ours.length <= FEW && html` open`}><summary class="trouble">Canary's own trouble: ${ours.length} ${ours.length === 1 ? "run" : "runs"} not counted</summary>
@@ -44,8 +45,9 @@ function lastNight({ id, date, budget, plan, state, note }: Night, runs: Run[]) 
   }${note && ` ${note}`}</p>`;
 }
 
-type NotMade = Night["plan"][number] & { date: string; look: "waiting" | "skipped" };
-const KEY = [
+type NotMade = Planned & { date: string; look: "waiting" | "skipped" };
+/** How each kind is told apart, and what it is called. */
+const NOT_MADE = [
   ["waiting", "Planned"],
   ["skipped", "Planned, never run"],
 ] as const;
@@ -137,7 +139,7 @@ function oursItem(run: Run, tasks: Task[], arms: Arm[]) {
 }
 
 function unmade({ look }: NotMade) {
-  const text = KEY.find(([one]) => one === look)![1];
+  const text = NOT_MADE.find(([one]) => one === look)![1];
   return html`<span class="run ${look}" role="img" aria-label="${text}" title="${text}"></span>`;
 }
 
