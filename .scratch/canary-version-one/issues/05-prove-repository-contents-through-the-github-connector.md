@@ -4,11 +4,15 @@
 
 **Blocked by:** 01 (Connect the connectors)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Recent commits and the files each changed are listed for a private repository
-- [ ] The full tree at a commit's parent is obtained, by tarball or through the API, and which one worked is recorded
-- [ ] A commit's patch is obtained
-- [ ] Linked issue or pull request text for a commit is obtained where one exists
-- [ ] A way to hand the tree to the Cage without giving the Cage GitHub is shown working
-- [ ] spec.md's item 6 is marked proven or failed, with the findings and the date
+Proven on 28 December 2026. The findings are in spec.md under "Item 6: repository contents through the GitHub connector". The tarball redirect works, but a tarball can leave files out, so it is checked against git's tree hash and the API is the fallback.
+
+The hand-over to the Cage uses no GitHub. The Cage in this proof could still reach the GitHub connector, because it is open to every Sprite until the Owner limits it; ticket 04 carries that.
+
+- [x] Recent commits and the files each changed are listed for a private repository
+- [x] The full tree at a commit's parent is obtained, by tarball or through the API, and which one worked is recorded
+- [x] A commit's patch is obtained
+- [x] Linked issue or pull request text for a commit is obtained where one exists
+- [x] A way to hand the tree to the Cage without giving the Cage GitHub is shown working
+- [x] spec.md's item 6 is marked proven or failed, with the findings and the date

@@ -247,5 +247,5 @@ There is no prior art in this repository; these are its first tests. Bun's built
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
   - A Sprite idles 30 seconds after its last connection, and background processes are stopped then. A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
-- **Still unproven**, and deciding the design: a pinned upstream through the OpenRouter connector, and whether Claude Code can use that Door at all; a coding agent running unattended through the connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; repository contents through the GitHub connector; Deepgram text-to-speech through its connector.
+- **Still unproven**, and deciding the design: a pinned upstream through the OpenRouter connector, and whether Claude Code can use that Door at all; a coding agent running unattended through the connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; Deepgram text-to-speech through its connector.
 - No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.

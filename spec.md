@@ -302,7 +302,7 @@ sprite-env sprite exec canary-cage --timeout-ms 600000 -- /bin/sh -lc '…'
 
 The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. Public repositories can simply be cloned while the cage is being built, before its network is locked.
 
-Unknown: GitHub's tarball endpoint redirects to another host (`codeload.github.com`), which the connector may not follow. If it doesn't, read the tree and blobs through the API instead.
+GitHub's tarball endpoint redirects to another host (`codeload.github.com`), and the perch can follow it. A tarball can still leave files out without saying so, so the perch checks it against git's own tree hash and reads the tree through the API when they differ. See [Item 6](#item-6-repository-contents-through-the-github-connector).
 
 ### Models and billing
 
@@ -515,12 +515,61 @@ None of these has been proven unless its entry says so. Any one failing changes 
 3. **Connector access by label** reaches the cage and its forks, and the cage really can't see GitHub. **Not proven, 28 December 2026**: a new Sprite named `canary-t04-cage` got 200 from GitHub, because the connector was open to every Sprite. Waiting for the Owner to limit it to the label `perch`; label access itself is untested. Items 1, 4 and 5 wait for this, since no agent should run unattended beside a GitHub connector that can write; item 11 is in the same ticket and waits with them.
 4. **The agent works with the network denied**: whether Claude Code tolerates its other hosts being unreachable.
 5. **Tokens and cost can be read** from the agent's output.
-6. **Repository contents through the GitHub connector**, given the redirect to another host.
+6. **Repository contents through the GitHub connector**, given the redirect to another host. **Proven on 28 December 2026**; see [Item 6](#item-6-repository-contents-through-the-github-connector).
 7. **Deepgram text-to-speech through its connector.**
 8. **A task can be proven and run end to end** on one real repository, by hand, before anything is automated.
 9. **One perch serves a public page and a private Owner service**, the private one behind Fly's login. If it can't, the Owner's controls need a secret set at install. **Proven on 28 December 2026**; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
 10. **The install script works on an organisation that has never seen Canary**, with only the dashboard step left to the Owner.
 11. **A pinned route through the OpenRouter connector**: that a request can name one upstream provider with fallbacks off, that it fails rather than being answered elsewhere when that upstream can't serve it, and that the response reports which upstream answered. If pinning can't be had, the Owner connects a provider's own connector and the arms use the direct door. Not tested yet; on 28 December 2026 OpenRouter's endpoint list showed StepFun (`stepfun/fp8`) serving both snapshots, matching the arms table.
+
+### Item 6: repository contents through the GitHub connector
+
+Proven on 28 December 2026 from two real Sprites (since destroyed), a perch and a cage, on private repositories of the Owner's. Every call was a read. `$G` is the connector's `gateway_base_url`, taken from `http://sprite.internal/v1/gateway/list`; no key or header is needed.
+
+| What | Request | Measured |
+|---|---|---|
+| Recent commits | `GET $G/repos/<owner>/<repo>/commits?per_page=30` | 0.4 s |
+| Files each changed, with line counts | `GET $G/repos/…/commits/<sha>`, one per commit | 30 commits in 1.2 s, 8 at once |
+| Tree at the parent, by tarball | `GET $G/repos/…/tarball/<parent>`, following the redirect | 3.9 MB in 0.6 s |
+| Tree at the parent, through the API | `GET $G/repos/…/git/trees/<tree>?recursive=1`, then `GET $G/repos/…/git/blobs/<sha>` for each file | 267 files in 3.0 s, 16 at once |
+| Patch | `GET $G/repos/…/commits/<sha>` with `Accept: application/vnd.github.patch` or `.diff` | 0.2 s |
+| Pull request for a commit | `GET $G/repos/…/commits/<sha>/pulls` | 0.3 to 0.4 s; title and body returned |
+| Issue or pull request by number | `GET $G/repos/…/issues/<number>` | 0.2 to 0.3 s; a pull request has a `pull_request` field, an issue doesn't |
+
+**The tarball works.** The gateway doesn't follow the redirect. It passes back GitHub's 302, whose address on `codeload.github.com` carries a short-lived token, and the perch's own client fetches that directly (`curl -L`). So the perch's network must allow `codeload.github.com`, and that address must not be logged.
+
+**But a tarball isn't always the whole tree.** GitHub leaves out files the repository marks `export-ignore`, and still answers 200. For the public `Seldaek/monolog`, 138 of 267 files were missing, including all of `tests/`. Reading the same tree through the API gave exactly git's tree. So:
+
+1. Unpack the tarball, `git init`, `git add -Af .`, and compare `git write-tree` with `tree.sha` from `GET $G/repos/…/git/commits/<parent>`.
+2. If they differ, build the tree through the API and compare again.
+
+Across 40 recent commits in two private repositories, the tarball of the first parent matched every time.
+
+**Which patch to ask for.** Each patch was applied to its first parent and the result compared with the commit's own tree:
+
+| | `.patch` | `.diff` |
+|---|---|---|
+| 27 ordinary commits | 27 right | 26 right; 1 failed, because `.diff` leaves out the contents of binary files |
+| 13 merge commits | 8 right, 4 failed, 1 applied cleanly and gave the wrong tree | 11 right, 2 failed on binary files |
+
+For a merge, `.patch` is the branch's own commits one after another rather than the change against the first parent. Use `.patch` for a commit with one parent and `.diff` for a merge, and compare the tree hash after applying either. A merge that changes binary files needs another way, such as comparing its two trees; that was not tested.
+
+**Handing it to the cage.** The perch put the tarball in a folder and served it from its own private HTTP service, with one grant:
+
+```sh
+fly sprites services register -o <org> <perch> <service> --port 8095 -- <command>
+fly sprites grants create <grant> -o <org> --service <service> --source-label <cage label> --target-label <perch label>
+```
+
+The cage, with its network denied (`{"rules":[{"domain":"*","action":"deny"}]}`), fetched `http://<service>--<perch>.sprite.internal/parent.tgz`: 526 KB in 0.07 s. It unpacked the tree, applied the patch, and got git's exact tree hash both times. Before the grant the same request failed; with no login from the internet the service answered 302. The tarball has no `.git` folder, history or credential in it.
+
+**The cage could still reach GitHub during this proof**, though the hand-over didn't use it. The connector was still open to every Sprite, so the cage's `GET /user` through it got 200 even with its network denied. Denying the network doesn't close a connector; limiting GitHub to the label `perch` does that, and it is still waiting for the Owner (item 3). That limit, and the perch reading GitHub under it, are untested.
+
+**For the tickets that build on this**
+
+- The patch is the answer. The grant stays open while the agent works, so the perch must not serve the patch, or the commit's tests, until the agent has finished. In the proof it answered 404 until released.
+- Commit details carry the file list 07 needs, at one request per commit. The connector allows 2,000 requests a minute and GitHub 5,000 an hour.
+- Not tested: a commit that closes an issue, since no private repository had one; reading an issue by number was. Also not tested: symlinks, submodules and Git LFS files. The tree hash would show a missing file but not fetch it.
 
 ### Item 9: a public page beside a private Owner service
 
