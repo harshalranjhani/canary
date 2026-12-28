@@ -10,7 +10,7 @@ With the [Fly CLI](https://fly.io/docs/flyctl/install/) installed and signed in,
 curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
 ```
 
-It makes two Sprites in your own Fly.io organisation and prints the address of your setup screen, which asks you to connect GitHub and OpenRouter in the Fly dashboard. Limit the GitHub and Deepgram connectors to Sprites with the label `perch`, so that the agent being measured can't reach them. Run the command again to update.
+It makes two Sprites in your own Fly.io organisation and prints the address of your setup screen, which asks you to connect GitHub and OpenRouter in the Fly dashboard. Limit the GitHub and Deepgram connectors to Sprites with the label `perch`, so that the agent being measured can't reach them. Run the command again, with the same settings if you gave it any, to update.
 
 ## About
 

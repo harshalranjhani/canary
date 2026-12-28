@@ -86,7 +86,7 @@ const getYourOwn = html`<div id="get-your-own" popover role="dialog" aria-labell
 <h2 id="own-title">Get your own Canary</h2>
 <p>It runs on two Sprites in your own Fly.io organisation, and watches the coding agent you pay for on your own code. With the Fly CLI installed and signed in, run this on your computer:</p>
 <pre><code>${INSTALL}</code></pre>
-<button class="primary" data-copy hidden>Copy</button>
+<button data-copy hidden>Copy</button>
 <p>It ends with the address of your setup screen.</p>
 </div>`;
 

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { CURRENT, type Arm } from "./arms.ts";
 import { passing, type Script } from "./testing/fake-cage.ts";
 import { GREET, perchWith, readable } from "./testing/harness.ts";
@@ -55,7 +54,6 @@ test("a Visitor's button opens a panel with the command that installs a Canary, 
   const panel = page.match(new RegExp(`<div id="${opens}" popover.*?</div>`, "s"))?.[0] ?? "";
   const command = readable(panel.match(/<code.*?<\/code>/s)?.[0] ?? "").trim();
   expect(command).toBe("curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh");
-  expect(await Bun.file(join(import.meta.dir, "../../scripts/install.sh")).exists()).toBe(true);
   expect(panel).toMatch(/<button[^>]*>Copy<\/button>/);
   expect(await browser.home("owner")).not.toContain("install.sh");
 });

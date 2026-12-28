@@ -25,7 +25,7 @@ stop() { say "$*" >&2; exit 1; }
 
 sprites() { "$fly" sprites "$@"; }
 on_perch() { sprites exec -o "$org" -s "$perch" --no-stdin --no-port-forward -- "$@"; }
-is_there() { say "$there" | grep -qx "$1"; }
+is_there() { say "$there" | grep -Fqx "$1"; }
 
 # Checks everything that could stop the install halfway, before it makes anything.
 check() {
@@ -41,7 +41,7 @@ check() {
   is_there "$cage" || needed=$((needed + 1))
   [ "$needed" -gt 0 ] || return 0
   # The Free plan allows 3 in all. The other plans limit only how many run at once.
-  limit=$(sprites api -o "$org" /v1/organization 2>/dev/null | sed -n 's/.*"active_sprite_limit":\([0-9]*\).*/\1/p')
+  limit=$(sprites api -o "$org" /v1/organization 2>/dev/null | sed -n 's/.*"active_sprite_limit": *\([0-9]*\).*/\1/p')
   [ -n "$limit" ] || stop "Fly.io didn't say how many Sprites \"$org\" may have, so nothing was made. Try again in a minute."
   count=$(say "$there" | grep -c . || true)
   if [ "$limit" -le 3 ] && [ $((count + needed)) -gt "$limit" ]; then
@@ -49,10 +49,13 @@ check() {
   fi
 }
 
-# An update restarts Canary, which would cut off a Night, a build or setup.
+# An update restarts Canary, which would cut off a Night, a drill, a build or setup.
 stop_if_busy() {
   is_there "$perch" || return 0
-  busy=$(on_perch sh -c 'curl -fsS -m 10 http://localhost:8081/under-way 2>/dev/null || true')
+  # Nothing is under way when Canary isn't running (curl's 7), or is too old or too broken to say (22).
+  # shellcheck disable=SC2016 # it is for the Perch's shell
+  busy=$(on_perch sh -c 'curl -fsS -m 10 http://localhost:8081/under-way 2>/dev/null; case $? in 0 | 7 | 22) ;; *) exit 1 ;; esac') ||
+    stop "Canary didn't say whether anything is under way, so it wasn't updated. Try again in a minute. If it stays stuck, \"$fly sprites services restart -o $org $perch canary\" starts it again."
   [ -z "$busy" ] || stop "$busy Run this again once that has ended, so that the update doesn't cut it off."
 }
 
@@ -65,9 +68,9 @@ make_sprites() {
   done
 }
 
-# Puts Canary's own code on the Perch in place of what is there. The hand-written Tasks are left out: a
+# Puts Canary's own code on the Perch, beside what is there until it is swapped in. The hand-written Tasks are left out: a
 # new Owner's Canary runs only their own.
-place_code() {
+fetch_code() {
   say "Copying Canary's code to the Perch"
   # shellcheck disable=SC2016 # it is for the Perch's shell
   on_perch sh -euc '
@@ -76,23 +79,29 @@ place_code() {
     curl -fsSL "$1" -o canary.tgz
     tar xzf canary.tgz -C canary.new --strip-components=1 --wildcards --no-wildcards-match-slash "*/src"
     rm canary.tgz
-    test -f canary.new/src/perch/main.ts
-    rm -rf canary && mv canary.new canary' sh "$source"
+    test -f canary.new/src/perch/main.ts' sh "$source"
 }
 
-# Once the Cage has its checkpoint it is left alone, or the measurements would no longer compare.
-prepare_cage() {
+# A Cage that has a checkpoint is left alone, or the measurements would no longer compare. The first one is
+# made here, so a Cage with none has never been used.
+has_checkpoint() {
   checkpoints=$(sprites checkpoint list -o "$org" -s "$cage" --json)
-  case $checkpoints in *"\"$empty\""*) return ;; esac
+  case $checkpoints in *'"id"'*) ;; *) return 1 ;; esac
+}
+
+prepare_cage() {
+  if has_checkpoint; then return; fi
   say "Limiting the Cage's network to package registries, and checkpointing it"
-  policy=$(on_perch cat canary/src/cage/network.json)
+  policy=$(on_perch cat canary.new/src/cage/network.json)
   say "$policy" | sprites network-policy set -o "$org" -s "$cage" --yes --file - >/dev/null
   on_perch sprite-env sprite checkpoint "$cage" "$empty" >/dev/null
+  # sprite-env can exit 0 when it failed.
+  has_checkpoint || stop "The Cage couldn't be checkpointed. Run this again to carry on from here."
 }
 
 # Where the Owner is, by this computer.
 time_zone() {
-  case ${TZ:-} in [A-Z]*/*) say "$TZ"; return ;; esac
+  case ${TZ:-} in UTC | [A-Z]*/*) say "$TZ"; return ;; esac
   zone=$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')
   [ -n "$zone" ] || zone=$(cat /etc/timezone 2>/dev/null) || true
   say "${zone:-UTC}"
@@ -112,7 +121,10 @@ schedule_nights() {
 }
 
 start_services() {
+  stop_if_busy
   say "Starting Canary"
+  # shellcheck disable=SC2016 # it is for the Perch's shell
+  on_perch sh -euc 'cd "$HOME"; rm -rf canary; mv canary.new canary'
   sprites services register -o "$org" "$perch" canary --env "CANARY_CAGE=$cage" --env "CANARY_CHECKPOINT=$empty" -- \
     /opt/s2-default/bin/bun /home/sprite/canary/src/perch/main.ts >/dev/null
   # Registering these again leaves the page as public or private as it is.
@@ -128,7 +140,7 @@ main() {
   check
   stop_if_busy
   make_sprites
-  place_code
+  fetch_code
   prepare_cage
   schedule_nights
   start_services
@@ -137,6 +149,8 @@ main() {
   say ""
   say "Your Canary is ready. Open its setup screen, signed in to Fly.io:"
   say "  $address/setup"
+  say "When you connect GitHub and Deepgram there, limit them to Sprites with the label \"perch\", so that"
+  say "the agent being measured can't reach them."
 }
 
 # The script may be arriving on standard input, which the commands in it must not read.

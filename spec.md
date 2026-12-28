@@ -135,7 +135,7 @@ Claude Code speaks Anthropic's API, and OpenRouter answers in that format throug
 
 ### Install
 
-One script in this repository, [scripts/install.sh](scripts/install.sh), run from the Owner's machine with the Fly CLI. It creates the perch and the cage in the Owner's organisation, sets the labels, the grants and the schedule, starts the perch's two services, and prints the URL of the setup screen. Under a minute.
+One script in this repository, [scripts/install.sh](scripts/install.sh), run from the Owner's machine with the Fly CLI. It creates the perch and the cage in the Owner's organisation, sets the labels, the grants and the schedule, starts the perch's two services, and prints the URL of the setup screen. About a minute.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
@@ -146,8 +146,8 @@ Running the script again updates Canary's own code. It does not touch the cage's
 How it works (ticket 16, 28 December 2026):
 
 - **Checked before anything is made**: the Fly CLI, a login, the organisation, and room. The Sprites API's `GET /v1/organization` gives `active_sprite_limit`. A limit of 3 or less is taken to be the Free plan, where it counts every Sprite; on the other plans it counts only those running at once, so there is always room. The account here reads 100, so the Free plan's own answer hasn't been seen.
-- **What is there is left alone**, so a second run carries on from an install that was cut short, and an update changes only the code. The cage is never touched again once it has its first checkpoint, `canary-empty`. The run time, the records and whether the page is public stay as they are.
-- **An update is refused while something is under way** (a night, a drill, a build, setup), because it restarts Canary, which would cut that off. The script asks the Owner service, at `/under-way`.
+- **What is there is left alone**, so a second run carries on from an install that was cut short, and an update changes only the code. The cage is never touched again once it has a checkpoint; the first is `canary-empty`, made by the install. The run time, the records and whether the page is public stay as they are.
+- **An update is refused while something is under way** (a night, a drill, a build, setup), because it restarts Canary, which would cut that off. The script asks the Owner service, at `/under-way`, before it begins and again just before it swaps the new code in.
 - The perch fetches the code itself, from this repository's main branch. The example tasks in `tasks/` are left out, so that a new Owner's nights run only their own.
 - The nights are at 02:30 in the time zone of the computer the script is run on. A zone can't be changed in place: delete the automation `canary-night` and run the script again.
 - `CANARY_ORG` names an organisation other than `personal`, and `CANARY_NAME` starts the Sprites' names with something other than `canary`. The top of the script lists all it takes.

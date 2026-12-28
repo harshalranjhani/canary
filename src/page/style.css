@@ -206,6 +206,7 @@ pre {
 .transcript p { margin: 0; white-space: pre-line; }
 .transcript summary { cursor: pointer; color: var(--faint); }
 
+:is(dialog, [popover]) { background: var(--paper); color: var(--ink); }
 dialog {
   margin: 0 0 0 auto;
   width: min(46rem, 100vw);
@@ -215,22 +216,16 @@ dialog {
   padding: 1.25rem;
   border: 0;
   border-left: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--ink);
 }
 [popover] {
   width: min(32rem, calc(100vw - 2.5rem));
   padding: 1.5rem;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
 }
-[popover]::backdrop { background: rgb(0 0 0 / 0.35); }
-[popover] h2 { margin-top: 0; }
 [popover] pre { margin-bottom: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 [popover] > :last-child { margin-bottom: 0; }
-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+:is(dialog, [popover])::backdrop { background: rgb(0 0 0 / 0.35); }
 dialog > form { position: sticky; top: 0; text-align: right; }
 dialog > form button { background: var(--paper); }
-dialog h2 { margin-top: 0; }
+:is(dialog, [popover]) h2 { margin-top: 0; }
