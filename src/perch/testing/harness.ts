@@ -191,7 +191,7 @@ class Browser {
   /** The first screen: what the canary is doing, and every word there is to read. */
   async firstScreen(at: "page" | "owner" = "page") {
     const html = (await this.home(at)).match(/<header.*?<\/header>/s)?.[0] ?? "";
-    return { canary: html.match(/aria-label="The canary is (\w+)"/)?.[1], text: readable(html).trim(), html };
+    return { canary: html.match(/aria-label="The canary is (\w+)"/)?.[1], text: readable(html.match(/<h1.*?<\/h1>/s)?.[0] ?? "").trim(), action: readable(html.match(/<div class="action">.*?<\/div>/s)?.[0] ?? "").trim(), html };
   }
 
   /** Where a press on the canary leads, or null when there is nothing to press. */

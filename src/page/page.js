@@ -39,6 +39,22 @@ document.addEventListener("click", (event) => {
   song.play().catch(() => {});
 });
 
+// Copying needs this script, so the button only shows with it.
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    const command = button.parentElement.querySelector("code");
+    try {
+      await navigator.clipboard.writeText(command.textContent);
+      button.textContent = "Copied";
+      setTimeout(() => (button.textContent = "Copy"), 2000);
+    } catch {
+      // The browser wouldn't, so the command is selected for the Visitor to copy.
+      getSelection().selectAllChildren(command);
+    }
+  });
+}
+
 const nights = () => [...document.querySelectorAll(".nights")];
 
 /** The latest Night is on the right, so that is where each grid starts. */

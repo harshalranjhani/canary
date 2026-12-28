@@ -87,6 +87,17 @@ test("the page says so when there is no schedule, when it can't be read, and whe
   expect(await browser.budget()).toBe("2.00");
 });
 
+test("an update can ask what it would interrupt, and only on the Owner service", async () => {
+  const { browser, perch } = perchWith({});
+  const underWay = async () => (await fetch(new URL("/under-way", perch.owner))).text();
+  expect(await underWay()).toBe("");
+  await browser.askForRun();
+  expect(await underWay()).toStartWith("A night's runs are under way.");
+  await browser.settled();
+  expect(await underWay()).toBe("");
+  expect((await fetch(new URL("/under-way", perch.page))).status).toBe(404);
+});
+
 test("a Visitor sees none of the controls, and the page service refuses every one of the Owner's actions", async () => {
   const { browser, cage, perch, setup } = perchWith({ repository: GREETER });
   const owners = await browser.home("owner");

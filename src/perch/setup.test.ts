@@ -197,7 +197,7 @@ for (const [what, commands, reason] of unusable) {
     expect(text).toContain(`Canary couldn't get ${NAME} ready to run tasks in. ${reason}`);
     expect(text).toContain("What the Cage printed no such package");
     expect(await browser.squares()).toEqual([]);
-    expect((await browser.firstScreen("owner")).text).toContain("Setup stopped: see why");
+    expect((await browser.firstScreen("owner")).action).toContain("Setup stopped: see why");
 
     await setup.press("Choose another repository");
     expect(setup.steps).toEqual(["1. Connect", "2. Repository"]);
@@ -248,7 +248,7 @@ test("while setup is under way nothing else starts, and one cut off by a restart
 
 test("the Owner's page leads to setup until it is done, and a Visitor's never does", async () => {
   const { setup, browser, perch } = empty({ commits: [FIRST, BY_NAME] });
-  const says = async () => (await browser.firstScreen("owner")).text;
+  const says = async () => (await browser.firstScreen("owner")).action;
   expect(await says()).toContain("Set up your Canary");
   expect((await browser.firstScreen()).html).not.toContain("/setup");
   expect((await fetch(new URL("/setup", perch.page))).status).toBe(404);
@@ -266,7 +266,7 @@ test("runs that cost more than guessed still make a whole comparison, and one th
   await setup.press("Start", (fields) => fields.set("first", "0.02"));
   await setup.until("The first comparison was cut short");
   expect(setup.step("start")).toContain("1 of 2 runs made. The rest no longer fit the budget.");
-  expect((await browser.firstScreen("owner")).text).toContain("Setup stopped: see why");
+  expect((await browser.firstScreen("owner")).action).toContain("Setup stopped: see why");
 
   await setup.press("Go back and try again");
   await setup.press("Start");

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { CURRENT, type Arm } from "./arms.ts";
 import { passing, type Script } from "./testing/fake-cage.ts";
 import { GREET, perchWith, readable } from "./testing/harness.ts";
@@ -31,7 +32,7 @@ test("the canary is Singing while the Nights match the Baseline, and Quiet once 
   expect(text).toStartWith("Quiet since 20 Dec: the pass rate fell from 100% to 25%");
 });
 
-test("the first screen has one button once there are Runs, for the Owner and for a Visitor the Owner allows it", async () => {
+test("the first screen has the drill once there are Runs, beside the Owner's way to setup or a Visitor's way to a Canary", async () => {
   const { browser } = perchWith({});
   const toPress = async (at: "page" | "owner") => {
     const { html } = await browser.firstScreen(at);
@@ -39,12 +40,24 @@ test("the first screen has one button once there are Runs, for the Owner and for
     return [...html.matchAll(/<(a|button|input|select|h2)\b.*?<\/\1>/gs)].map(([thing]) => readable(thing).trim());
   };
   expect(await toPress("owner")).toEqual(["Set up your Canary"]);
-  expect(await toPress("page")).toEqual([]);
+  expect(await toPress("page")).toEqual(["Get your own Canary"]);
   await browser.runOn(december(28));
   expect(await toPress("owner")).toEqual(["Make the model worse", "Set up your Canary"]);
-  expect(await toPress("page")).toEqual([]);
+  expect(await toPress("page")).toEqual(["Get your own Canary"]);
   await browser.press("/drill-settings", { visitors: "yes" });
-  expect(await toPress("page")).toEqual(["Make the model worse"]);
+  expect(await toPress("page")).toEqual(["Make the model worse", "Get your own Canary"]);
+});
+
+test("a Visitor's button opens a panel with the command that installs a Canary, and one that copies it", async () => {
+  const { browser } = perchWith({});
+  const page = await browser.home();
+  const opens = (await browser.firstScreen()).html.match(/<button[^>]* popovertarget="([^"]+)"/)?.[1];
+  const panel = page.match(new RegExp(`<div id="${opens}" popover.*?</div>`, "s"))?.[0] ?? "";
+  const command = readable(panel.match(/<code.*?<\/code>/s)?.[0] ?? "").trim();
+  expect(command).toBe("curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh");
+  expect(await Bun.file(join(import.meta.dir, "../../scripts/install.sh")).exists()).toBe(true);
+  expect(panel).toMatch(/<button[^>]*>Copy<\/button>/);
+  expect(await browser.home("owner")).not.toContain("install.sh");
 });
 
 test("the grid has a row for each Task and a column for each Night, with a square per Run", async () => {

@@ -62,7 +62,7 @@ export function page({ owner, song, mayDrill, ...shown }: Shown) {
     html`<header id="first">
 ${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
-<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner && wayToSetup(owner, !mayDrill)}</div>
+<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner ? wayToSetup(owner, !mayDrill) : html`<button${!mayDrill && html` class="primary"`} popovertarget="get-your-own">Get your own Canary</button>`}</div>
 </header>
 <main>
 ${owner && yourControls(owner, shown.nightlyBudget)}
@@ -71,12 +71,24 @@ ${compared(shown)}
 ${owner && repositoriesAndTasks(owner)}
 ${howItWorks(shown)}
 </main>
+${owner === null && getYourOwn}
 ${drawer}`,
   );
 }
 
 /** Where a Run opens, beside the page it was opened from. */
 export const drawer = html`<dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`;
+
+const INSTALL = "curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh";
+
+/** What a Visitor's button opens. */
+const getYourOwn = html`<div id="get-your-own" popover role="dialog" aria-labelledby="own-title">
+<h2 id="own-title">Get your own Canary</h2>
+<p>It runs on two Sprites in your own Fly.io organisation, and watches the coding agent you pay for on your own code. With the Fly CLI installed and signed in, run this on your computer:</p>
+<pre><code>${INSTALL}</code></pre>
+<button class="primary" data-copy hidden>Copy</button>
+<p>It ends with the address of your setup screen.</p>
+</div>`;
 
 /** Shown until setup has led to a comparison, or the Owner has proven a Task without it. */
 function wayToSetup({ setup, proofs }: OwnersOwn, primary: boolean) {

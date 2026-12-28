@@ -675,6 +675,7 @@ export function startPerch(options: PerchOptions): Perch {
       "/nights": { POST: ownersOwn(() => startNight("schedule")) },
       "/drill": { POST: ownersOwn(() => startDrill("Owner")) },
       "/drill-settings": { POST: ownersOwn(changeDrillSettings) },
+      "/under-way": { GET: () => new Response(whatIsUnderWay()) },
       "/budget": { POST: ownersOwn(changeBudget) },
       "/run-time": { POST: ownersOwn(changeRunTime) },
       "/tasks": { POST: ownersOwn(makeTask) },

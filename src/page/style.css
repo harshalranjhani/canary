@@ -218,6 +218,18 @@ dialog {
   background: var(--paper);
   color: var(--ink);
 }
+[popover] {
+  width: min(32rem, calc(100vw - 2.5rem));
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+}
+[popover]::backdrop { background: rgb(0 0 0 / 0.35); }
+[popover] h2 { margin-top: 0; }
+[popover] pre { margin-bottom: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+[popover] > :last-child { margin-bottom: 0; }
 dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 dialog > form { position: sticky; top: 0; text-align: right; }
 dialog > form button { background: var(--paper); }
