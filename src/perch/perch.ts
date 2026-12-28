@@ -7,7 +7,7 @@ import { findCandidates } from "./candidates.ts";
 import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
 import { planNight, stillFits } from "./planner.ts";
-import type { NightSchedule, Schedule } from "./schedule.ts";
+import type { NightSchedule, ScheduleSeen } from "./schedule.ts";
 import { Records, type Night, type Run } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
 import { packedKit, writtenKit } from "./kit.ts";
@@ -82,7 +82,7 @@ export function startPerch(options: PerchOptions): Perch {
   /** Where a connector is, or the answer that tells the Owner how to connect it. */
   async function connect(name: string) {
     const connector = await findConnector(options.bridge, name);
-    if ("missing" in connector) return html(notice(connector.missing, { text: `Connect ${name}`, href: connector.link }), 409);
+    if ("missing" in connector) return html(connectNotice(name, connector), 409);
     return connector;
   }
 
@@ -97,44 +97,25 @@ export function startPerch(options: PerchOptions): Perch {
     if (!jobs.signal.aborted) records.finish(id, finished);
   }
 
-  /** What the Owner's "Run now" asks for: a Night that starts at once, or the reason it can't. */
-  async function runNow() {
-    const tasks = records.tasks();
-    if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
-    const doors: Doors = new Map();
-    for (const name of doorsNeeded()) {
-      const door = await connect(name);
-      if (door instanceof Response) return door;
-      doors.set(name, door.baseUrl);
-    }
-    const busy = whatIsUnderWay();
-    if (busy) return html(notice(busy), 409);
-    return beginNight(tasks, doors, null);
-  }
-
-  /** What the schedule asks for each night. */
-  async function startNight() {
+  /** Starts a Night, for the schedule or because the Owner pressed "Run now". */
+  async function startNight(askedBy: "schedule" | "Owner") {
     const tasks = records.tasks();
     if (tasks.length === 0) return html(notice("There are no tasks to run yet."), 409);
 
     const doors: Doors = new Map();
     let missing: string | null = null;
-    for (const name of doorsNeeded()) {
+    for (const name of new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door])) {
       const connector = await findConnector(options.bridge, name);
-      if ("missing" in connector) missing = connector.missing;
-      else doors.set(name, connector.baseUrl);
+      if ("baseUrl" in connector) doors.set(name, connector.baseUrl);
+      else if (askedBy === "Owner") return html(connectNotice(name, connector), 409);
+      // Nobody is there to be told, so the Night is recorded with what kept it from running.
+      else missing = connector.missing;
     }
 
-    // The schedule asks again when it gets this answer, so a Night waits for whatever is under way.
+    // The schedule asks again when it gets a 503, so its Night waits for whatever is under way.
     const busy = whatIsUnderWay();
-    if (busy) return html(notice(busy), 503);
-    return beginNight(tasks, doors, missing);
-  }
+    if (busy) return html(notice(busy), askedBy === "Owner" ? 409 : 503);
 
-  const doorsNeeded = () => new Set([...records.arms().map(({ door }) => door), OWN_AGENT.door]);
-
-  /** Plans a Night and leaves it to run. */
-  function beginNight(tasks: Task[], doors: Doors, missing: string | null) {
     const [arms, budget, date] = [records.arms(), nightlyBudget(), today()];
     const plan = planNight({ tasks, arms, runs: records.runs(), budget });
     const id = records.beginNight({ date, budget, plan });
@@ -257,8 +238,7 @@ export function startPerch(options: PerchOptions): Perch {
     return new Response(text + "\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
 
-  /** When Nights start, null if they don't, or "unreadable". */
-  async function readSchedule(): Promise<Schedule | null | "unreadable"> {
+  async function readSchedule(): Promise<ScheduleSeen> {
     try {
       const late = Bun.sleep(SCHEDULE_MS).then(() => Promise.reject(new Error("The platform took too long to answer.")));
       return await Promise.race([options.schedule.read(), late]);
@@ -268,29 +248,29 @@ export function startPerch(options: PerchOptions): Perch {
     }
   }
 
-  /** Changes what the next Night may spend, and when it starts. One under way keeps the budget it began with. */
-  async function changeSettings(request: Request) {
-    const form = await request.formData();
-    const budget = Math.round(Number(form.get("budget")) * 100) / 100;
+  /** Changes what a Night may spend. One under way keeps the budget it began with. */
+  async function changeBudget(request: Request) {
+    const budget = Math.round(Number((await request.formData()).get("budget")) * 100) / 100;
     if (!(budget > 0 && budget < Infinity)) return html(notice("Give the nightly budget in dollars, one cent or more."), 400);
-
-    // The form has no run time while there is no schedule to change.
-    const time = form.get("time");
-    if (time !== null) {
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) return html(notice("Give the run time as hours and minutes, like 02:30."), 400);
-      const now = await readSchedule();
-      const same = now !== null && now !== "unreadable" && now.time === time;
-      try {
-        if (!same) await options.schedule.setTime(String(time));
-      } catch (error) {
-        return html(notice(`The run time couldn't be changed, so nothing was saved: ${error instanceof Error ? error.message : error}`), 502);
-      }
-    }
     records.saveBudget(budget);
     return Response.redirect("/", 303);
   }
 
-  function showPage(schedule?: Schedule | null | "unreadable") {
+  async function changeRunTime(request: Request, server: Bun.Server<undefined>) {
+    const time = String((await request.formData()).get("time"));
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return html(notice("Give the run time as hours and minutes, like 02:30."), 400);
+    // The platform can be slow to answer.
+    server.timeout(request, 120);
+    try {
+      await options.schedule.setTime(time);
+    } catch (error) {
+      return html(notice(`The run time couldn't be changed: ${error instanceof Error ? error.message : error}`), 502);
+    }
+    return Response.redirect("/", 303);
+  }
+
+  /** The page, with the controls and what only the Owner sees when it is for them. */
+  function showPage(forOwner: { schedule: ScheduleSeen } | null) {
     const tasks = records.tasks();
     const arms = records.arms();
     const runs = records.runs();
@@ -305,8 +285,7 @@ export function startPerch(options: PerchOptions): Perch {
       tasks,
       runsPerNight: tasksTonight,
     });
-    // Only the Owner's copy is given the schedule.
-    const owner = schedule !== undefined ? { schedule, repositories: records.repositories(), proofs: records.proofs() } : null;
+    const owner = forOwner ? { ...forOwner, repositories: records.repositories(), proofs: records.proofs() } : null;
     return html(page({ tasks, arms, runs, nights: records.nights(), verdict: found, nightlyBudget: budget, tasksTonight, owner }));
   }
 
@@ -338,17 +317,18 @@ export function startPerch(options: PerchOptions): Perch {
 
   const pageService = Bun.serve({
     port: options.pagePort,
-    routes: { ...shared, "/": { GET: () => showPage() } },
+    routes: { ...shared, "/": { GET: () => showPage(null) } },
     fetch: missing,
   });
   const ownerService = Bun.serve({
     port: options.ownerPort,
     routes: {
       ...shared,
-      "/": { GET: async () => showPage(await readSchedule()) },
-      "/runs": { POST: ownersOwn(runNow) },
-      "/nights": { POST: ownersOwn(startNight) },
-      "/settings": { POST: ownersOwn(changeSettings) },
+      "/": { GET: async () => showPage({ schedule: await readSchedule() }) },
+      "/runs": { POST: ownersOwn(() => startNight("Owner")) },
+      "/nights": { POST: ownersOwn(() => startNight("schedule")) },
+      "/budget": { POST: ownersOwn(changeBudget) },
+      "/run-time": { POST: ownersOwn(changeRunTime) },
       "/tasks": { POST: ownersOwn(makeTask) },
       "/candidates": { GET: showCandidates },
       "/repositories": { POST: ownersOwn(buildNow) },
@@ -369,9 +349,10 @@ export function startPerch(options: PerchOptions): Perch {
 }
 
 /** Refuses an action asked for by another site's page: a browser signed in to Fly would carry the Owner's login along. */
-function ownersOwn(action: (request: Request) => Promise<Response>) {
-  return async (request: Request) =>
-    isFromElsewhere(request) ? html(notice("Only the Owner's own page can ask for this."), 403) : action(request);
+type Action = (request: Request, server: Bun.Server<undefined>) => Promise<Response>;
+function ownersOwn(action: Action): Action {
+  return async (request, server) =>
+    isFromElsewhere(request) ? html(notice("Only the Owner's own page can ask for this."), 403) : action(request, server);
 }
 
 /** The schedule's own request has neither header. */
@@ -393,6 +374,11 @@ const HTML_HEADERS = {
   // Another site can't show the Owner's controls inside its own page and have them pressed there.
   "content-security-policy": "frame-ancestors 'self'",
 };
+
+/** Tells the Owner what isn't connected, with the link that connects it. */
+function connectNotice(name: string, { missing, link }: { missing: string; link: string }) {
+  return notice(missing, { text: `Connect ${name}`, href: link });
+}
 
 function html(body: string, status = 200) {
   return new Response(body, { status, headers: HTML_HEADERS });

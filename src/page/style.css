@@ -132,8 +132,8 @@ details > .trouble { cursor: pointer; font-weight: 600; margin-top: 1.75rem; }
 
 .ask { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
 .ask input { display: block; width: 18rem; max-width: 100%; }
-#controls form + form { margin-top: 1.5rem; }
-#controls p { margin: 0 0 0.75rem; }
+#controls form + :is(form, p) { margin-top: 1.5rem; }
+#controls form > p { margin: 0 0 0.75rem; }
 /* A time field is a little taller by itself than the others. */
 #controls .ask input { width: 9rem; height: 2.375rem; }
 

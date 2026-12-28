@@ -3,7 +3,7 @@ import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
 import type { Artifacts, Proof, Repository, Run } from "../perch/records.ts";
-import type { Schedule } from "../perch/schedule.ts";
+import type { ScheduleSeen } from "../perch/schedule.ts";
 import type { Task } from "../perch/tasks.ts";
 import { canary } from "./canary.ts";
 import { compared, evidence, type Findings } from "./evidence.ts";
@@ -44,7 +44,7 @@ type Shown = Findings & {
   owner: OwnersOwn | null;
 };
 
-type OwnersOwn = { schedule: Schedule | null | "unreadable"; repositories: Repository[]; proofs: Proof[] };
+type OwnersOwn = { schedule: ScheduleSeen; repositories: Repository[]; proofs: Proof[] };
 
 /** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
 export function page({ owner, ...shown }: Shown) {
@@ -60,32 +60,33 @@ ${canary(verdict.state)}
 ${owner && yourControls(owner.schedule, shown.nightlyBudget)}
 ${evidence(shown)}
 ${compared(shown)}
-${owner && ownersControls(owner)}
+${owner && repositoriesAndTasks(owner)}
 ${howItWorks(shown)}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
 }
 
-function yourControls(schedule: OwnersOwn["schedule"], budget: number) {
+function yourControls(schedule: ScheduleSeen, budget: number) {
   return html`<section id="controls">
 <h2>Your controls</h2>
-<form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes."}</p>
+<form method="post" action="/runs"><p>Make a night's worth of runs straight away, within the nightly budget.${schedule !== null && " The scheduled night still comes, unless these runs last more than two hours past its time."}</p>
 <button>Run now</button></form>
-<form method="post" action="/settings"><p>${whenNightsStart(schedule)} A change counts from the next night.</p>
-<div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${budget.toFixed(2)}" required></label>
-${schedule !== null && schedule !== "unreadable" && html`<label>Run time <input type="time" name="time" value="${schedule.time}" required></label>`}
-<button>Save</button></div></form>
+<form method="post" action="/budget"><p>The most a night may spend. A change counts from the next night.</p>
+<div class="ask"><label>Nightly budget in dollars <input type="number" name="budget" min="0.01" step="0.01" value="${budget.toFixed(2)}" required></label> <button>Save</button></div></form>
+${runTime(schedule)}
 </section>`;
 }
 
-function whenNightsStart(schedule: OwnersOwn["schedule"]) {
-  if (schedule === "unreadable") return "Canary couldn't read its schedule just now, so the run time can't be changed here.";
-  if (schedule === null) return "No night is scheduled, so runs are made only when you ask for them.";
-  return `Nights start by themselves at the run time, in ${schedule.timeZone}.`;
+function runTime(schedule: ScheduleSeen) {
+  if (schedule === "unreadable") return html`<p>Canary couldn't read its schedule just now, so the run time can't be changed here.</p>`;
+  if (schedule === null) return html`<p>No night is scheduled, so runs are made only when you ask for them.</p>`;
+  const { time, timeZone } = schedule;
+  return html`<form method="post" action="/run-time"><p>${time ? "Nights start by themselves at this time" : "The schedule isn't once a day at the moment. Saving a time makes it so"}, in ${timeZone}.</p>
+<div class="ask"><label>Run time <input type="time" name="time" value="${time}" required></label> <button>Save</button></div></form>`;
 }
 
-function ownersControls({ repositories, proofs }: OwnersOwn) {
+function repositoriesAndTasks({ repositories, proofs }: OwnersOwn) {
   return html`<section id="tasks">
 ${proofs.length > 0 && html`<h2>Tasks from your commits</h2>
 ${proofs.map(proofItem)}`}

@@ -7,6 +7,9 @@ export type Schedule = {
   timeZone: string;
 };
 
+/** What the page can say of it: null when there is none. */
+export type ScheduleSeen = Schedule | null | "unreadable";
+
 /** The schedule that starts each Night. The platform keeps it, so Canary has no copy that could differ. */
 export interface NightSchedule {
   /** Null when there is none. */

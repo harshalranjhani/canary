@@ -24,16 +24,16 @@ test("Run now starts a Night's worth of Runs at once", async () => {
 test("a new budget is used from the next Night, and is still there after a restart", async () => {
   const records = tempRecords();
   const { browser, perch } = perchWith({ records, tasks: [GREET, WAVE] });
-  expect(await browser.settings()).toMatchObject({ budget: "5.00" });
+  expect(await browser.budget()).toBe("5.00");
   await browser.runOn("2026-12-28");
-  expect((await browser.press("/settings", { budget: "0.4" })).status).toBe(200);
+  expect((await browser.press("/budget", { budget: "0.4" })).status).toBe(200);
   expect(await browser.lastNight()).toContain("planned within $5.00");
   expect((await browser.section("how")).text).toContain("$0.40, the most a night is meant to spend");
   expect(await browser.nightOn("2026-12-29")).toContain("2 runs planned within $0.40");
   await perch.stop();
 
   const again = perchWith({ records, tasks: [GREET, WAVE] });
-  expect(await again.browser.settings()).toMatchObject({ budget: "0.40" });
+  expect(await again.browser.budget()).toBe("0.40");
 });
 
 test("a Night under way keeps the budget it began with", async () => {
@@ -41,49 +41,50 @@ test("a Night under way keeps the budget it began with", async () => {
   let release = false;
   cage.scriptFor = (run) => (run === 0 && !release ? { ...passing(), hang: true } : undefined);
   await browser.askForNight();
-  await browser.press("/settings", { budget: "0.01" });
+  await browser.press("/budget", { budget: "0.01" });
   release = true;
   expect(await browser.nightOver()).toContain("2 runs planned within $5.00, 2 begun.");
 });
 
-test("a new run time changes the schedule and keeps its time zone", async () => {
+test("a new run time changes the schedule, keeps its time zone and leaves the budget alone", async () => {
   const { browser, schedule } = perchWith({ timeZone: "Asia/Kolkata" });
-  expect(await browser.settings()).toMatchObject({ time: "02:30" });
+  expect(await browser.runTime()).toBe("02:30");
   expect(readable(await browser.home("owner"))).toContain("Asia/Kolkata");
-  expect((await browser.press("/settings", { time: "08:09" })).status).toBe(200);
-  expect(await browser.settings()).toEqual({ budget: "5.00", time: "08:09" });
+  expect((await browser.press("/run-time", { time: "08:09" })).status).toBe(200);
+  expect(await browser.runTime()).toBe("08:09");
+  expect(await browser.budget()).toBe("5.00");
   expect(schedule.now).toEqual({ time: "08:09", timeZone: "Asia/Kolkata" });
 });
 
 test("a budget or run time that makes no sense is refused, and nothing changes", async () => {
   const { browser } = perchWith({});
-  const senseless: Record<string, string>[] = [{ budget: "" }, { budget: "0" }, { budget: "-3" }, { budget: "lots" }, { budget: "Infinity" }, { time: "25:00" }, { time: "" }];
-  for (const filledIn of senseless)
-    expect((await browser.press("/settings", { budget: "1", ...filledIn })).status).toBe(400);
-  expect(await browser.settings()).toEqual({ budget: "5.00", time: "02:30" });
+  for (const budget of ["", "0", "-3", "lots", "Infinity"]) expect((await browser.press("/budget", { budget })).status).toBe(400);
+  for (const time of ["", "25:00", "2:30"]) expect((await browser.press("/run-time", { time })).status).toBe(400);
+  expect(await browser.budget()).toBe("5.00");
+  expect(await browser.runTime()).toBe("02:30");
 });
 
-test("when the platform won't change the schedule, the Owner is told and nothing is saved", async () => {
+test("when the platform won't change the schedule, the Owner is told why", async () => {
   const { browser, schedule } = perchWith({});
   schedule.refuse = "bridge_error";
-  const answer = await browser.press("/settings", { budget: "1", time: "04:00" });
+  const answer = await browser.press("/run-time", { time: "04:00" });
   expect(answer.status).toBe(502);
   expect(readable(await answer.text())).toContain("bridge_error");
-  expect(await browser.settings()).toEqual({ budget: "5.00", time: "02:30" });
-  expect((await browser.press("/settings", { budget: "1" })).status).toBe(200);
-  expect(await browser.settings()).toEqual({ budget: "1.00", time: "02:30" });
+  expect(await browser.runTime()).toBe("02:30");
 });
 
-test("without a schedule, or when it can't be read, the page says so and the budget can still be changed", async () => {
+test("the page says so when there is no schedule, when it can't be read, and when it isn't once a day", async () => {
   const { browser, schedule } = perchWith({});
+  const owners = async () => readable(await browser.home("owner"));
   schedule.now = null;
-  expect(readable(await browser.home("owner"))).toContain("No night is scheduled");
-  await browser.press("/settings", { budget: "1" });
-  expect(await browser.settings()).toEqual({ budget: "1.00" });
+  expect(await owners()).toContain("No night is scheduled");
   schedule.unreadable = true;
-  expect(readable(await browser.home("owner"))).toContain("Canary couldn't read its schedule");
-  await browser.press("/settings", { budget: "2" });
-  expect(await browser.settings()).toEqual({ budget: "2.00" });
+  expect(await owners()).toContain("Canary couldn't read its schedule");
+  schedule.unreadable = false;
+  schedule.now = { time: "", timeZone: "UTC" };
+  expect(await owners()).toContain("The schedule isn't once a day");
+  await browser.press("/budget", { budget: "2" });
+  expect(await browser.budget()).toBe("2.00");
 });
 
 test("a Visitor sees none of the controls, and the page service refuses every one of the Owner's actions", async () => {
@@ -91,7 +92,7 @@ test("a Visitor sees none of the controls, and the page service refuses every on
   const owners = await browser.home("owner");
   const seen = [owners, (await browser.askForCandidates(GREETER.name)).html];
   const actions = [...new Set(["/nights", ...seen.flatMap((html) => [...html.matchAll(/<form[^>]* action="([^"]+)"/g)].map(([, action]) => action!))])];
-  expect(actions.toSorted()).toEqual(["/candidates", "/nights", "/repositories", "/runs", "/settings", "/tasks"]);
+  expect(actions.toSorted()).toEqual(["/budget", "/candidates", "/nights", "/repositories", "/run-time", "/runs", "/tasks"]);
 
   const body = "budget=0.01&time=05%3A00&repository=owner%2Fgreeter";
   const headers = { "content-type": "application/x-www-form-urlencoded", host: new URL(perch.owner).host };
@@ -114,10 +115,10 @@ test("the Owner's actions are refused when another site's page asks for them", a
     { origin: "null" },
   ];
   for (const headers of elsewhere)
-    for (const action of ["/runs", "/nights", "/settings", "/tasks", "/repositories"])
+    for (const action of ["/runs", "/nights", "/budget", "/run-time", "/tasks", "/repositories"])
       expect((await fetch(new URL(action, perch.owner), { method: "POST", headers, body: new URLSearchParams({ budget: "1" }) })).status).toBe(403);
   expect(await browser.squares()).toEqual([]);
-  expect(await browser.settings()).toMatchObject({ budget: "5.00" });
+  expect(await browser.budget()).toBe("5.00");
   // A browser too old to say which site is asking still says where the page came from.
   const own = { origin: new URL(perch.owner).origin };
   expect((await fetch(new URL("/runs", perch.owner), { method: "POST", headers: own })).status).toBe(200);

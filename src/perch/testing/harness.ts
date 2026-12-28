@@ -199,10 +199,7 @@ class Browser {
 
   /** Fills in one of the forms on the Owner's copy of the page, as their browser would, and sends it. */
   async press(action: string, filledIn: Record<string, string> = {}) {
-    const form = (await this.home("owner")).match(new RegExp(`<form method="post" action="${action}".*?</form>`, "s"))?.[0];
-    if (!form) throw new Error(`the Owner has no form for ${action}`);
-    const fields = new URLSearchParams();
-    for (const [, name, value] of form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)) fields.set(name!, value!);
+    const fields = new URLSearchParams(await this.form(action));
     for (const [name, value] of Object.entries(filledIn)) {
       if (!fields.has(name)) throw new Error(`the form for ${action} has no ${name}`);
       fields.set(name, value);
@@ -210,10 +207,19 @@ class Browser {
     return fetch(new URL(action, this.perch.owner), { method: "POST", body: fields, headers: { "sec-fetch-site": "same-origin" } });
   }
 
-  /** What the settings form holds, by the name of each field. */
-  async settings() {
-    const form = (await this.home("owner")).match(/<form method="post" action="\/settings".*?<\/form>/s)?.[0] ?? "";
-    return Object.fromEntries([...form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+  /** The fields of a form on the Owner's copy of the page, as they are before anyone types. */
+  private async form(action: string): Promise<Record<string, string>> {
+    const form = (await this.home("owner")).match(new RegExp(`<form method="post" action="${action}".*?</form>`, "s"))?.[0];
+    if (!form) throw new Error(`the Owner has no form for ${action}`);
+    return Object.fromEntries([...form.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, name, value]) => [name!, value!]));
+  }
+
+  async budget() {
+    return (await this.form("/budget")).budget;
+  }
+
+  async runTime() {
+    return (await this.form("/run-time")).time;
   }
 
   /** Asks for a Night, as the schedule does. */

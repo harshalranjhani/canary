@@ -64,7 +64,7 @@ One Arm attempting one Task once.
 _Avoid_: Attempt, trial, job
 
 **Night**:
-All the Runs of one scheduled pass.
+All the Runs of one pass, started by the schedule or by the Owner.
 _Avoid_: Batch, cycle
 
 **Baseline**:
