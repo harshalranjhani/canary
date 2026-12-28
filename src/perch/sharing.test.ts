@@ -124,7 +124,7 @@ test("for a public repository Visitors see everything the Owner sees, except the
 test("a drill on a private repository shows Visitors its squares and no more", async () => {
   // The first Run passes, so that there is something to make worse; the weaker model then fails.
   const claude = `[ "$ANTHROPIC_MODEL" = ${CURRENT.model} ] && echo 'echo hello $1' >greet.sh || echo 'echo wrong-guess' >greet.sh
-[ "$ANTHROPIC_MODEL" = ${CURRENT.model} ] && by=StepFun || by=Groq
+[ "$ANTHROPIC_MODEL" = ${CURRENT.model} ] && by=StepFun || by="Io Net"
 sed "s|${CURRENT.model}|$ANTHROPIC_MODEL|; s|StepFun|$by|" <<'STREAM'
 ${stream([{ in: 100, out: 10, cost: 0.0001 }])}STREAM`;
   const canary = await watching(true, { claude });
