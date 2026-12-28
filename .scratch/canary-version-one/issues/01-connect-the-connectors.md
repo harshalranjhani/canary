@@ -8,6 +8,7 @@
 
 - [ ] GitHub is connected with access to the repositories Canary will read
 - [ ] OpenRouter is connected (the default Door for every Arm and for Canary's own agent)
+- [ ] The OpenRouter key is one made for Canary, with a spending limit of $3 set on the key itself
 - [ ] Each connector's Sprite access is the name prefix `canary-`, with labels left empty
 - [ ] Deepgram is connected, or the Owner has decided to ship without the Song
 - [ ] A Sprite in the organisation lists all of them as connected

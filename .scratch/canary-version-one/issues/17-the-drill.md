@@ -9,6 +9,7 @@
 - [ ] The button is the primary action on the first screen
 - [ ] Three quick Tasks run on the weaker model, each in a restored Cage, and their squares appear live; the first within about twenty seconds
 - [ ] The canary goes Quiet when the rate leaves the band
+- [ ] The weaker model and its pinned upstream are a setting the Owner can change, never a frontier model
 - [ ] Afterwards the Arm's real model is restored, whether the drill finished or failed
 - [ ] Drill Runs are stored apart and never enter a Baseline, a verdict or the Compared table
 - [ ] Only one drill runs at a time

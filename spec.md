@@ -598,7 +598,7 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 - Dated model ids only. An alias such as `~deepseek/deepseek-flash-latest` moves without notice.
 - Canary's own agent uses the Current arm's model and upstream.
 - The nightly budget is $0.40, with tasks rotated to fit. A guess before any real run: a run of about 300,000 input tokens costs 1 to 3 cents on these prices, less with caching. Ticket 06 replaces the guess with a measured figure.
-- The drill's weaker model is the cheapest small model that fails the drill tasks, chosen in ticket 17.
+- The drill's weaker model is a setting. Ours is chosen after the first real runs: the cheapest small model that fails the drill tasks, found with Try a model.
 - Nothing here says which cheap model is best. Price is on OpenRouter's list; quality on this code is what the Compared table measures, and Try a model can add another cheap candidate (for example `qwen/qwen4-35b-a3b` or `thinkingmachines/inkling-2-mini`, both near $0.02 input) for a few cents.
 - If StepFun can't be pinned or stops serving either snapshot, pick another upstream that serves both at the same quantization (DeepInfra and Pearl Research did on 28 December) and record the change.
 
@@ -618,6 +618,18 @@ That is thin for ten proven tasks from one repository. Start with `alfred-workfl
 | Too few good commits in the demo repositories | Two repositories, then one open-source project, named on the page |
 | It reads as a developer tool rather than a personal agent | It works for one person on their own code; describe it by that person and their question |
 | Only five days of data | A backfill gives a baseline on day one, and the drill shows a drop being caught |
+
+## Changes to this spec
+
+**28 December 2026**
+
+- **OpenRouter is the default door.** Fly's dashboard has its own OpenRouter connector, which an earlier search of the catalogue missed. Every arm, Canary's own agent and Try a model go through it. The Custom API connector route is dropped. A provider's own connector remains as an optional direct door.
+- **Pinning is proven earlier.** Every arm now depends on naming one upstream with fallbacks off, so that proof moved from ticket 20 to ticket 04 (item 11 under "What must be proven first").
+- **A new fallback order.** If Claude Code won't run through OpenRouter, Codex is tried before the Bare arm.
+- **Connectors reach Sprites by name prefix.** Each connector is given the prefix `canary-`; with no prefix and no labels it reaches no Sprite.
+- **Our own Canary watches cheap models only.** About $3 of OpenRouter credit covers the build and the demo. Its three arms, their pinned upstreams, the prices and the $0.40 nightly budget are under "What our own Canary watches".
+- **One model id, many prices.** The same model was listed from about 70 upstreams at prices up to 45 times apart, recorded under "What it costs".
+- **Tickets changed to match**: 01 (OpenRouter, the prefix, a key capped at $3), 04 (OpenRouter, pinning, the model to use), 06 (uses the Current arm and records the measured cost), 10 (every arm, not two), 15 (Connect names OpenRouter), 17 (the weaker model is a setting), 20 (no longer carries the router proof).
 
 ## Sources
 
