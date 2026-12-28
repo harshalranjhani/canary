@@ -146,7 +146,7 @@ The perch runs two HTTP services:
 - **The page**: private until the Owner makes it public, with a command they run from their own machine.
 - **The Owner's controls**: always private.
 
-A private service is behind Fly's own login, for the organisation's admins. So the Owner signs in with the Fly account they already have, and Canary holds no passwords, no sessions and no user table. Proven on a real Sprite on 28 December; see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
+A private service is behind Fly's own login, for the organisation's admins. So the Owner signs in with the Fly account they already have, and Canary holds no passwords, no sessions and no user table. The Owner's own login was proven on a real Sprite on 28 December (a second admin, or a member who isn't one, was not tried); see [Item 9](#item-9-a-public-page-beside-a-private-owner-service).
 
 ### Setup
 
@@ -441,7 +441,7 @@ An Owner control: pick any model the Owner's connectors offer, and Canary runs i
 
 ### The Owner's controls
 
-Shown only to the Owner, on the same page: run now, try a model, add a repository, change the budget, make the page public (shown as a command to copy, since nothing on the perch can do it), and whether Visitors may run the drill. The setup screen is described under [Setup](#setup) and is built from the same parts.
+Shown only to the Owner, on the Owner service's own copy of the page: run now, try a model, add a repository, change the budget, make the page public (shown as a command to copy, since the perch holds no right to do it), and whether Visitors may run the drill. The setup screen is described under [Setup](#setup) and is built from the same parts.
 
 ### The look
 
@@ -486,7 +486,7 @@ One SQLite file on the perch, checkpointed after each night.
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |
 | `artifacts` | Per run: transcript, diff, test output |
 | `verdicts` | Per night and arm: rates, the comparison, singing or quiet, why |
-| `settings` | Budget, run time, whether the page is public, whether Visitors may run the drill |
+| `settings` | Budget, run time, whether Visitors may run the drill |
 
 ## The repository
 
@@ -533,6 +533,7 @@ fly sprites services register -o <org> <perch> http  --port 8080 -- <page comman
 fly sprites services register -o <org> <perch> owner --port 8081 -- <owner command>
 fly sprites config update -o <org> <perch> --url-auth public   # make the page public
 fly sprites config update -o <org> <perch> --url-auth sprite   # make it private again
+fly sprites config update -o <org> <perch> --private-service owner   # already the default; --public-service would open it
 ```
 
 **Addresses.** Every HTTP service has `https://<service>--<sprite>--<cluster>--<org>.sprites.app`. The `http` service also has `https://<sprite>-<suffix>.sprites.app`. The switch covers both.
@@ -547,19 +548,19 @@ fly sprites config update -o <org> <perch> --url-auth sprite   # make it private
 | The page's address with an `owner` Host header | 302 |
 | `owner` opened in the Owner's browser with their Fly login | Answered, confirmed by the Owner and by the service's log |
 | `owner` public with `http` private, then back | Works, so the two switches are independent |
-| Registering `http` again while public | Still public, so a second install doesn't change it |
+| Registering `http` again while public | Still public, so an install that registers it again should leave the choice alone |
 
 A switch took effect 0.5 to 2 seconds after the command returned. The two commands that were timed took about 6 seconds each.
 
-**Who can switch it.** Anyone holding the organisation's authority outside the Sprite: the Fly CLI signed in as the Owner (`--url-auth` for `http`, `--public-service` and `--private-service` for any other), or `PUT /v1/sprites/<perch>` on the Sprites API with `{"url_settings": {"services": {"<service>": {"auth": "public"}}}}` (`"sprite"` for private). The platform records a public service as a grant whose id starts `url-public-`. From inside the perch, the same change sent to the Sprites API without a token got 401, `sprite-env` has no command for it, and Fly's own instructions on the Sprite say nothing inside can do it. The perch can read its state: `sprite-env services get http` gives `exposure` as `public` or `authenticated`.
+**Who can switch it.** Anyone holding the organisation's authority outside the Sprite: the Fly CLI signed in as the Owner (`--url-auth` for `http`, `--public-service` and `--private-service` for any other), or `PUT /v1/sprites/<perch>` on the Sprites API with `{"url_settings": {"services": {"<service>": {"auth": "public"}}}}` (`"sprite"` for private). The platform records a public service as a grant whose id starts `url-public-`. From inside the perch, the same change sent to the Sprites API without a token got 401, `sprite-env` has no command for it, and Fly's own instructions on the Sprite say nothing inside can do it. The perch can read its state: `sprite-env services get http` gives `exposure`, seen as `authenticated` while private and `public` after the switch.
 
-**Recommendation: "Make public" is a command the Owner runs.** The control shows whether the page is public now, read from `exposure`, and the one command that changes it, with a copy button. It updates itself once the command has run. It isn't a button that acts, because the perch would then have to hold, or reach through a Custom API connector, a Sprites token able to change it, and the same change can also open the Owner's controls. That route was not tested.
+**Recommendation: "Make public" is a command the Owner runs.** The control shows whether the page is public now, read from `exposure`, and the one command that changes it, with a copy button. It isn't a button that acts, because the perch would then have to hold, or reach through a Custom API connector, a Sprites token able to change it, and the same change can also open the Owner's controls. That route was not tested.
 
 **For the tickets that build on this**
 
 - The page must read `exposure` rather than keep its own "is public" setting, which could disagree with the platform.
-- The two services are two addresses with separate logins. For the Owner to see the page with controls added, the `owner` service serves the page itself; the public page can't call it.
-- Fly passes the service no name or email for whoever signed in. `owner` knows only that Fly let them in, and by default Fly lets in the organisation's admins.
+- The two services are two addresses. For the Owner to see the page with controls added, the `owner` service should serve the page itself. Whether a signed-in browser could call `owner` from the public page was not tested, so ticket 14 should refuse requests from another origin.
+- Fly passes the service no name or email for whoever signed in. `owner` knows only that Fly let them in, and by Fly's documentation that means any admin of the organisation, not only the Owner.
 - Don't tell Visitors from the Owner by header: `x-sprite-public-internet` was present on the page's long address and absent on its short one.
 
 ## Build plan

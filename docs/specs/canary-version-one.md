@@ -121,7 +121,7 @@ There is no hosted service. Each Owner has their own Canary; ours, made public, 
 
 ### Sharing
 
-73. As an Owner, I want to make my page public with one switch and private again with the same switch, so that sharing is my choice and reversible.
+73. As an Owner, I want to make my page public with one command and private again with another, so that sharing is my choice and reversible.
 74. As an Owner with a private repository, I want a public page to show outcomes only, with no request text, transcript, diff or test output, so that sharing my results never shares my code.
 75. As a Visitor, I want a "Get your own Canary" button that shows the install command with a copy button, so that I can have one myself.
 
@@ -147,7 +147,7 @@ There is no hosted service. Each Owner has their own Canary; ours, made public, 
 
 - One Canary is two Sprites in the Owner's organisation: the Perch and the Cage. No hosted service, no accounts, no user table (ADR 0001).
 - Bun with nothing to install: its built-in web server and SQLite. The page is hand-written HTML, CSS and SVG with no framework and no build step.
-- The Perch runs two HTTP services. The page service is authenticated until the Owner makes it public. The owner service is always authenticated. Authentication is the platform's own URL login; Canary has no auth code. Making a service public can only be done from outside the Sprite, so the "Make public" control must go through a path that has that right; how is a thing to prove (see Further Notes).
+- The Perch runs two HTTP services. The page service is authenticated until the Owner makes it public. The owner service is always authenticated. Authentication is the platform's own URL login; Canary has no auth code. Making a service public can only be done from outside the Sprite, so "Make public" is a command the Owner runs, shown with a copy button (proven in ticket 03; see item 9 in spec.md).
 - The Perch holds grants to exec into, restore and checkpoint Sprites labelled as a Cage. The Cage holds only the connector for the model under test: no GitHub connector, and network denied or limited to package registries.
 - Version one ships the Frozen kind of Arm only, with Claude Code as the agent and two model versions as the default pair.
 
@@ -191,7 +191,7 @@ Each is a deep module: a small interface over a lot of behaviour.
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported, whether it was a drill |
 | artifacts | Per Run: transcript, diff, test output |
 | verdicts | Per Night and Arm: rates, the comparison, the state, why |
-| settings | Budget, run time, whether the page is public, whether Visitors may run the drill |
+| settings | Budget, run time, whether Visitors may run the drill |
 
 ### The page
 
@@ -247,5 +247,5 @@ There is no prior art in this repository; these are its first tests. Bun's built
   - A checkpoint made across Sprites is named by the caller, not assigned.
   - Each named service has its own URL and is authenticated by default. Making one public is the organisation's act from outside the Sprite; nothing inside can do it.
   - A Sprite idles 30 seconds after its last connection, and background processes are stopped then. A Run's job must be covered by a keep-awake hold (at most an hour per call, renewable) or run as a service.
-- **Still unproven**, and deciding the design: a pinned upstream through the OpenRouter connector, and whether Claude Code can use that Door at all; a coding agent running unattended through the connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; repository contents through the GitHub connector; Deepgram text-to-speech through its connector; how the Owner's "Make public" switch reaches the outside act it needs.
+- **Still unproven**, and deciding the design: a pinned upstream through the OpenRouter connector, and whether Claude Code can use that Door at all; a coding agent running unattended through the connector; the agent tolerating a denied network; reading tokens and cost from the agent's output; repository contents through the GitHub connector; Deepgram text-to-speech through its connector.
 - No connectors were connected on the account on 27 December. That is a dashboard step only the Owner can do.
