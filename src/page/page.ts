@@ -2,7 +2,7 @@ import { parseLines } from "../perch/agent-stream.ts";
 import { describe, type Arm } from "../perch/arms.ts";
 import type { Candidate, LeftOut, Search } from "../perch/candidates.ts";
 import type { Cause } from "../perch/cause.ts";
-import type { Artifacts, Repository, Run } from "../perch/records.ts";
+import type { Artifacts, Proof, Repository, Run } from "../perch/records.ts";
 import type { Task } from "../perch/tasks.ts";
 
 /** Text that is safe to put into a page as it is. */
@@ -48,17 +48,16 @@ export function notice(message: string, link?: { text: string; href: string }) {
   );
 }
 
-type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; repositories: Repository[] | false };
+type Evidence = { tasks: Task[]; arms: Arm[]; runs: Run[]; owner: { repositories: Repository[]; proofs: Proof[] } | false };
 
-/** The page. The Owner's copy also has the repositories, and the controls. */
-export function page({ tasks, arms, runs, repositories }: Evidence) {
-  const controls = repositories !== false;
+/** The page. The Owner's copy also has the repositories, the Tasks that weren't fair, and the controls. */
+export function page({ tasks, arms, runs, owner }: Evidence) {
   const ours = runs.filter(isOurs);
   const row = (task: Task, arm: Arm) => html`
 <tr>
 <th scope="row">${task.title}</th>
 <td><div class="squares">${runs.filter((run) => run.task === task.id && run.arm === arm.id && !isOurs(run)).map(square)}</div></td>
-${controls && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}
+${owner && html`<td><form method="post" action="/runs"><input type="hidden" name="task" value="${task.id}"><input type="hidden" name="arm" value="${arm.id}"><button>Run now</button></form></td>`}
 </tr>`;
   return shell(
     "Canary",
@@ -77,7 +76,11 @@ ${ours.length > 0 && html`<h3>Canary's own trouble</h3>
 <p>These runs failed because of the computer, the network or the connection to the model, not the agent. They aren't counted.</p>
 <ol class="troubles">${ours.map((run) => oursItem(run, tasks, arms))}</ol>`}
 </section>
-${controls && html`<section>
+${owner && html`<section id="tasks">
+${owner.proofs.length > 0 && html`<h2>Tasks from your commits</h2>
+${owner.proofs.map(proofItem)}`}
+</section>
+<section>
 <h2>Find tasks in a repository</h2>
 <form action="/candidates" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Find tasks</button></form>
 </section>
@@ -86,7 +89,7 @@ ${controls && html`<section>
 <p>Canary works out how to install it and run its tests, and keeps the computer that worked. Every run of its tasks starts from that.</p>
 <form method="post" action="/repositories" class="ask"><label>Repository on GitHub <input name="repository" placeholder="owner/name" required></label> <button>Build the Cage</button></form>
 </section>
-<section id="repositories">${repositories.map(repositoryItem)}</section>`}
+<section id="repositories">${owner.repositories.map(repositoryItem)}</section>`}
 </main>
 <dialog id="drawer" aria-label="Run"><form method="dialog"><button>Close</button></form><div id="opened"></div></dialog>`,
   );
@@ -128,7 +131,31 @@ function noCandidates(repository: string, { read, leftOut }: Search) {
 
 function candidateItem(repository: string, { sha, title, date, reason }: Candidate) {
   return html`<li><a href="https://github.com/${repository}/commit/${sha}">${title}</a>
-<p>${date.slice(0, 10)} · ${reason}</p></li>`;
+<p>${date.slice(0, 10)} · ${reason}</p>
+${makeTask(repository, sha, "Make it a task")}</li>`;
+}
+
+function makeTask(repository: string, commit: string, text: string) {
+  return html`<form method="post" action="/tasks"><input type="hidden" name="repository" value="${repository}"><input type="hidden" name="commit" value="${commit}"><button>${text}</button></form>`;
+}
+
+const PROOF_STATE = { proving: "being proven", proven: "proven", rejected: "rejected", failed: "couldn't be proven" };
+
+function proofItem({ task, state, note, output }: Proof) {
+  return html`<article class="${state}">
+<h3>${task.title}: ${PROOF_STATE[state]}</h3>
+<p>${state === "proving" ? "Running its tests three times without the fix and three times with it. No model is involved." : note}</p>
+${output && html`<details><summary>What the tests printed</summary><pre>${output}</pre></details>`}
+<details><summary>Request</summary><p class="request">${task.request}</p>${original(task)}</details>
+<p><a href="https://github.com/${task.repository}/commit/${task.commit}">The commit</a> in ${task.repository}</p>
+${state === "failed" && makeTask(task.repository, task.commit, "Try again")}
+</article>`;
+}
+
+/** The request before Canary tidied it, if that changed anything. */
+function original(task: Task) {
+  if (!("original" in task) || task.original === task.request) return null;
+  return html`<details><summary>As it was written</summary><p class="request">${task.original}</p></details>`;
 }
 
 const BUILD_STATE = { building: "building", built: "ready", failed: "couldn't be built" };
@@ -192,6 +219,7 @@ ${run.cause && html`<p>${WHY[run.cause]} ${run.note}</p>`}
 ${artifacts && numbers(run)}
 <h3>Request</h3>
 <p class="request">${task.request}</p>
+${original(task)}
 ${artifacts && html`
 <h3>Transcript</h3>
 ${transcript(artifacts.transcript)}

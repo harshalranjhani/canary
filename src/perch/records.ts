@@ -2,7 +2,9 @@ import { Database } from "bun:sqlite";
 import type { Arm } from "./arms.ts";
 import type { Built } from "./build.ts";
 import type { Finished } from "./runner.ts";
-import type { Task } from "./tasks.ts";
+import type { Pack } from "./kit.ts";
+import type { Finding } from "./prover.ts";
+import type { CommitTask, Task } from "./tasks.ts";
 
 export type Run = {
   id: number;
@@ -37,6 +39,16 @@ export type Repository = {
   built: (Built & { at: string }) | null;
 };
 
+/** A Task made from a commit, and whether it was found to be fair. */
+export type Proof = {
+  task: CommitTask;
+  /** "failed" when Canary couldn't find out, which says nothing about the commit. */
+  state: "proving" | Finding["state"] | "failed";
+  /** What was found, or what went wrong, and what the tests printed. */
+  note: string | null;
+  output: string | null;
+};
+
 const SCHEMA = `
   create table if not exists repos (
     name text primary key collate nocase, -- as GitHub has it
@@ -44,6 +56,11 @@ const SCHEMA = `
     install text, test text, checkpoint text, private integer, "commit" text, agent text, builtAt text
   );
   create table if not exists tasks (id text primary key, definition text not null);
+  create table if not exists proofs ( -- one for each Task made from a commit
+    task text primary key references tasks (id),
+    state text not null, note text, output text,
+    "start" text, tests text, testFiles text -- the Task's files, once it is proven
+  );
   create table if not exists arms (id text primary key, definition text not null);
   create table if not exists runs (
     id integer primary key autoincrement,
@@ -79,8 +96,43 @@ export class Records {
     this.saveDefinition("arms", arm);
   }
 
+  /** The Tasks that Runs can be made of: the proven ones, and any written by hand. */
   tasks() {
-    return this.definitions<Task>("tasks");
+    const unfair = new Set(this.proofs().flatMap(({ state, task }) => (state === "proven" ? [] : [task.id])));
+    return this.definitions<Task>("tasks").filter(({ id }) => !unfair.has(id));
+  }
+
+  proofs(): Proof[] {
+    const rows = this.db
+      .query("select definition, state, note, output from proofs join tasks on tasks.id = proofs.task order by tasks.rowid")
+      .all() as (Omit<Proof, "task"> & { definition: string })[];
+    return rows.map(({ definition, ...proof }) => ({ task: JSON.parse(definition), ...proof }));
+  }
+
+  beginProof(task: CommitTask) {
+    this.db.transaction(() => {
+      this.saveTask(task);
+      this.db.query("insert or replace into proofs (task, state) values (?, 'proving')").run(task.id);
+    })();
+  }
+
+  /** Keeps what was found, and the Task's files if it can be used. */
+  finishProof(task: string, { state, note, output }: Finding, pack: Pack) {
+    const { start, tests, testFiles } = pack;
+    const files = state === "proven" ? [start, tests, JSON.stringify(testFiles)] : [null, null, null];
+    this.db
+      .query(`update proofs set state = ?, note = ?, output = ?, "start" = ?, tests = ?, testFiles = ? where task = ?`)
+      .run(state, note, output, ...files, task);
+  }
+
+  failProof(task: string, note: string) {
+    this.db.query("update proofs set state = 'failed', note = ? where task = ?").run(note, task);
+  }
+
+  /** The files of a proven Task. */
+  pack(task: string): Pack {
+    const { testFiles, ...files } = this.db.query(`select "start", tests, testFiles from proofs where task = ?`).get(task) as any;
+    return { ...files, testFiles: JSON.parse(testFiles) };
   }
 
   arms() {
@@ -157,9 +209,10 @@ export class Records {
     this.db.query("update repos set state = 'failed', note = ?, output = ? where name = ?").run(note, output, name);
   }
 
-  /** Files a Run or a build that was still going when the Perch last stopped: nothing is watching it any more. */
+  /** Files a Run, a build or a proof that was still going when the Perch last stopped: nothing is watching it any more. */
   closeInterrupted() {
     this.db.query("update repos set state = 'failed', note = ? where state = 'building'").run("The Perch restarted during this build.");
+    this.db.query("update proofs set state = 'failed', note = ? where state = 'proving'").run("The Perch restarted during this proof.");
     this.db
       .query("update runs set outcome = 'failed', cause = 'ours', note = ? where outcome is null")
       .run("The Perch restarted during this run.");

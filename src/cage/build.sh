@@ -3,7 +3,7 @@
 mkdir -p "$HOME/work" && cd "$HOME/work" || exit 1
 base64 -d "$HOME/repository.b64" | tar xz || exit 1
 rm "$HOME/repository.b64"
-# Tells the repository's own files from what installing it adds (see agent.sh).
+# Tells the repository's own files from what installing it adds (see place.sh).
 git init -q . && git add -Af . &&
   git -c user.name=Canary -c user.email=canary@localhost commit -qm "Start" || exit 1
 

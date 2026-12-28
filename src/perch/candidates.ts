@@ -1,5 +1,5 @@
 import { eachOf } from "./each-of.ts";
-import type { ChangedFile, DetailedCommit, GitHub, Thread } from "./github.ts";
+import type { ChangedFile, DetailedCommit, GitHub, ListedCommit, Thread } from "./github.ts";
 import { saysWhatWasWanted, tellingWords } from "./wording.ts";
 
 /** A commit that would make a good Task, with one line on why. */
@@ -57,7 +57,7 @@ async function consider({ sha, commit, parents, files = [] }: DetailedCommit, gi
   if (changed >= LINES || files.length > FILES) return "too big";
   const source = saysWhatWasWanted(commit.message)
     ? "The message says what was wanted."
-    : await linkedSource(sha, commit.message, parents.length > 1, github);
+    : await linkedSource({ sha, commit, parents }, github);
   if (!source) return "nothing asked";
   return {
     merit: merit(commit.message, others, tests, changed),
@@ -79,19 +79,37 @@ function merit(message: string, others: ChangedFile[], tests: ChangedFile[], cha
 }
 
 /** Looks for an issue or pull request that says what a vague message doesn't. */
-async function linkedSource(sha: string, message: string, isMerge: boolean, github: GitHub) {
-  const says = (thread: Thread | null) => thread && saysWhatWasWanted(`${thread.title}\n${thread.body ?? ""}`);
-  const describe = ({ number, title, pull_request }: Thread, isPull = Boolean(pull_request)) =>
-    `${isPull ? "Pull request" : "Issue"} #${number} says what was wanted: “${title}”`;
+async function linkedSource(commit: ListedCommit, github: GitHub) {
+  for await (const thread of linkedThreads(commit, github))
+    if (saysWhatWasWanted(`${thread.title}\n${thread.body ?? ""}`)) return `${nameThread(thread)} says what was wanted: “${thread.title}”`;
+  return null;
+}
 
-  for (const number of mentions(message, github.repository)) {
+export function nameThread({ number, pull_request }: Thread) {
+  return `${pull_request ? "Pull request" : "Issue"} #${number}`;
+}
+
+/** The issues and pull requests a commit's message mentions, then the pull requests it came from, each followed by the issues it closes. */
+export async function* linkedThreads({ sha, commit, parents }: ListedCommit, github: GitHub): AsyncGenerator<Thread> {
+  for (const number of mentions(commit.message, github.repository)) {
     const thread = await github.thread(number);
-    if (thread && says(thread)) return describe(thread);
+    if (thread) yield* withClosed(thread, github);
   }
   // A merge that names no pull request only brought a branch up to date: the pull request it sits in asked for something else.
-  if (isMerge) return null;
-  const pull = (await github.pullsOf(sha)).find(says);
-  return pull ? describe(pull, true) : null;
+  if (parents.length > 1) return;
+  for (const pull of await github.pullsOf(sha)) yield* withClosed({ ...pull, pull_request: {} }, github);
+}
+
+const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(\S+)/gi;
+
+async function* withClosed(thread: Thread, github: GitHub): AsyncGenerator<Thread> {
+  yield thread;
+  if (!thread.pull_request) return;
+  const closes = [...(thread.body ?? "").matchAll(CLOSES)].map(([, named]) => named).join(" ");
+  for (const number of mentions(closes, github.repository)) {
+    const closed = await github.thread(number);
+    if (closed) yield closed;
+  }
 }
 
 /** The numbers of this repository's issues and pull requests a message mentions: "#12", "owner/name#12" or a full address. */

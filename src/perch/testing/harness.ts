@@ -2,12 +2,13 @@ import { afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Cage } from "../cage.ts";
 import { startPerch, type Perch } from "../perch.ts";
-import type { Task } from "../tasks.ts";
+import type { WrittenTask } from "../tasks.ts";
 import { FakeCage, passing, type Script } from "./fake-cage.ts";
 import { fakeGitHub, type Repository } from "./repository.ts";
 
-export const GREET: Task = {
+export const GREET: WrittenTask = {
   id: "greet-by-name",
   title: "Greet by name",
   request: "greet() should take a name & say hello to it",
@@ -23,6 +24,11 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Does something once the test has ended; what was set up last goes first. */
+export function afterTest(cleanup: () => unknown) {
+  cleanups.push(cleanup);
+}
+
 export function tempRecords() {
   const dir = mkdtempSync(join(tmpdir(), "canary-test-"));
   cleanups.push(() => rmSync(dir, { recursive: true }));
@@ -36,12 +42,13 @@ type Connected = { openrouter: boolean; proposals: Proposals; repository?: Repos
 
 /** The platform's connector gateway, and GitHub behind it. */
 function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
-  const answer = repository && fakeGitHub(repository);
+  const hub = repository && fakeGitHub(repository);
+  if (hub) cleanups.push(hub.remove);
   const server = Bun.serve({
     port: 0,
     async fetch(request) {
       const { pathname, searchParams, origin } = new URL(request.url);
-      if (pathname.startsWith("/github/") && answer) return answer(pathname.slice("/github".length), searchParams);
+      if (pathname.startsWith("/github/") && hub) return hub.answer(pathname.slice("/github".length), searchParams);
       if (pathname === "/openrouter/v1/messages") {
         const { model, provider, messages } = (await request.json()) as any;
         proposals.asked.push(messages[0].content);
@@ -72,7 +79,9 @@ function fakeGateway({ openrouter, proposals, repository, github }: Connected) {
 }
 
 export type Setup = {
+  /** What the fake Cage does, unless another Cage is given. */
   script?: Script;
+  cage?: Cage;
   records?: string;
   /** Whether OpenRouter is connected. */
   connected?: boolean;
@@ -83,12 +92,13 @@ export type Setup = {
   proposals?: object[];
   /** The upstream that answers Canary's own agent. */
   upstream?: string;
-  tasks?: Task[];
+  tasks?: WrittenTask[];
   waitSeconds?: number;
 };
 
 export function perchWith({
   script = passing(),
+  cage: other,
   records = tempRecords(),
   connected = true,
   repository,
@@ -101,7 +111,7 @@ export function perchWith({
   const asked: string[] = [];
   const cage = new FakeCage(script);
   const perch = startPerch({
-    cage,
+    cage: other ?? cage,
     bridge: fakeGateway({ openrouter: connected, proposals: { answers: [...proposals], upstream, asked }, repository, github }),
     records,
     checkpoint: "built",
@@ -147,6 +157,27 @@ class Browser {
         ([, item]) => readable(item!).trim(),
       );
     return { status: response.status, html, text: readable(html), best: list("The best"), others: list("The others") };
+  }
+
+  /** Finds a commit by its title among a repository's candidates and asks for it to be made a Task. */
+  async askForTask(repository: string, title: string) {
+    const { html } = await this.askForCandidates(repository);
+    const item = [...html.matchAll(/<li>.*?<\/li>/gs)].map(([text]) => text).find((text) => readable(text).includes(title));
+    const form = item?.match(/<form method="post" action="(\/tasks)".*?<\/form>/s);
+    if (!form) throw new Error(`"${title}" can't be made a Task`);
+    const fields = [...form[0].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)"/g)].map(([, name, value]) => [name!, value!]);
+    return fetch(new URL(form[1]!, this.perch.owner), { method: "POST", body: new URLSearchParams(fields) });
+  }
+
+  /** Waits until no Task is being proven, and gives what the Owner then reads about the Tasks made from commits. */
+  async proven() {
+    for (let i = 0; i < 1000; i++) {
+      const section = (await this.home("owner")).match(/<section id="tasks">.*?<\/section>/s)?.[0] ?? "";
+      const text = readable(section);
+      if (section.includes("<h3>") && !text.includes(": being proven")) return text;
+      await Bun.sleep(5);
+    }
+    throw new Error("the proof never finished");
   }
 
   /** Asks, from the Owner's copy of the page, for the Cage to be built for a repository. */

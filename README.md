@@ -2,6 +2,6 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Built on Fly.io Sprites for Hack-mas 2026. The plan is in [spec.md](spec.md). So far one Run works end to end: a Task from [tasks/](tasks/) is attempted in a restored Cage, checked by its tests, and shown on the page with its evidence. Canary can also build the Cage for a repository: its own agent works out how to install and test it, and what worked is checkpointed. The Owner can also name one of their GitHub repositories and see which of its commits would make good Tasks.
+Built on Fly.io Sprites for Hack-mas 2026. The plan is in [spec.md](spec.md). So far one Run works end to end: a Task from [tasks/](tasks/) is attempted in a restored Cage, checked by its tests, and shown on the page with its evidence. Canary can also build the Cage for a repository: its own agent works out how to install and test it, and what worked is checkpointed. The Owner can also name one of their GitHub repositories and see which of its commits would make good Tasks. A chosen commit becomes a Task once its tests have failed three times without the fix and passed three times with it.
 
 Run the tests with `bun test`. There is nothing to install.

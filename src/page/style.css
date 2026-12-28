@@ -50,6 +50,7 @@ h2 .run { width: 1rem; height: 1rem; vertical-align: -0.1rem; }
 .candidates { margin: 0; padding: 0; list-style: none; }
 .candidates li { border-top: 1px solid var(--line); padding: 0.75rem 0; overflow-wrap: anywhere; }
 .candidates p { margin: 0.125rem 0 0; color: var(--faint); }
+.candidates form { margin-top: 0.5rem; }
 
 input {
   font: inherit;

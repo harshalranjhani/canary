@@ -185,7 +185,8 @@ Each is a deep module: a small interface over a lot of behaviour.
 | Table | Holds |
 |---|---|
 | repos | Repository, how to install it, how to test it, the Cage checkpoint, whether it is private |
-| tasks | Commit, parent, request (original and tidied), check, target tests, proof results, state |
+| tasks | Commit, parent, request (original and tidied), test command, checkpoint |
+| proofs | Per Task made from a commit: state, what was found, what the tests printed, and the Task's files once proven |
 | arms | Agent, version, model, Door, pinned upstream if the Door is a router, settings, kind |
 | nights | When, budget, which Runs were planned |
 | runs | Task, Arm, Night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported, whether it was a drill |

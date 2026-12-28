@@ -2,7 +2,7 @@
 
 A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
 
-Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, and the cage can be built for a repository.
+Entry for Fly.io's Hack-mas 2026 (26 December 2026 to 1 January 2027). Status: one Run works end to end, on a hand-written Task, the cage can be built for a repository, and a commit can be turned into a proven Task.
 
 Canary is a product anyone can use, but there is no hosted service: each Owner installs their own Canary on their own Sprites with one script. See [Getting your own Canary](#getting-your-own-canary) and [ADR 0001](docs/adr/0001-each-owner-installs-their-own-canary.md). The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -107,7 +107,7 @@ Three separate uses, kept apart on purpose:
 | Use | Where | Which model | Through |
 |---|---|---|---|
 | **The agent under test** | The cage | Whatever the arm says | The arm's door: the OpenRouter connector by default, or a provider's own connector |
-| **Canary's own agent**: picks candidate commits, tidies a request, works out how to install and test a repository, files each failure under a cause, writes the morning sentence | The perch | One fixed model, the same every night | The OpenRouter connector, pinned to one upstream |
+| **Canary's own agent**: works out how to install and test a repository, files each failure under a cause, writes the morning sentence | The perch | One fixed model, the same every night | The OpenRouter connector, pinned to one upstream |
 | **The Song** | The perch | Deepgram text-to-speech | The Deepgram connector |
 
 Passing or failing is never decided by a model: it is the test command's exit. Canary's own agent only chooses, explains and describes. The statistics are plain arithmetic.
@@ -188,6 +188,14 @@ A task is:
 - **Request**: the commit message, plus the linked issue or pull request text if there is one. Canary may tidy the wording but never adds a hint about the fix. The original stays beside it.
 - **Check**: the commit's test files, copied over whatever the agent left, then the test command. Following SWE-bench: the tests the commit made pass must pass, and the tests that passed before must still pass.
 
+How that works (ticket 08, 28 December 2026):
+
+- The Owner presses "Make it a task" beside a candidate, once the cage has been built for that repository. The first parent and the commit are each copied and checked against git's tree hash. No patch is needed, so merges and binary files work like any other commit.
+- **A task's check is the whole test command**, exactly as it was proven when the cage was built, because not every test runner takes the paths of files. At the real commit every test passes, so passing means both that the commit's tests pass and that nothing older broke. The price: when the check fails, Canary can't tell an older test that broke from the commit's own, so such a run is filed as "wrong fix" with a note saying that, never as "broke something". Hand-written tasks still name their tests.
+- Every test file at the commit goes over what the agent left, not only those the commit changed, so deleting or weakening an older test doesn't help. Test files the commit deleted, and any the agent wrote for itself, are taken out first.
+- The request is the message, then each issue or pull request it mentions, the pull request it came from, and the issues those say they close. Tidying is plain code that only leaves things out (template comments, sign-off trailers, "generated with" lines), so it can't add a hint. No model is asked.
+- A task keeps to the checkpoint and test command it was proven with, even when the cage is built again.
+
 ### 3. It proves the task is fair before using it
 
 Each new task is run three times in two states, with no model involved:
@@ -196,6 +204,8 @@ Each new task is run three times in two states, with no model involved:
 - the real commit: every test must **pass**.
 
 A task that doesn't behave that way all three times is rejected with the reason ("its tests pass without the fix", "flaky: passed 2 of 3"). Only proven tasks are scheduled.
+
+All six are always run, each in a cage restored for it, with the same script that later checks a run. When the cage or GitHub fails in the middle, the task is neither proven nor rejected, and the Owner can try again. The task's files are kept in the records once it is proven, so a run needs nothing from GitHub.
 
 ### 4. It builds the cage once
 
@@ -208,7 +218,7 @@ How that works (built and tried on real Sprites on 28 December 2026, ticket 09):
 - "Worked" means the install command and the whole test suite both exit 0, **and** the same test command fails once every test file has been replaced with nonsense. Without that last check, `true` or `npm test || true` would pass.
 - The cage must already be limited to package registries, or nothing is run in it. See [The cage's network](#the-cages-network).
 - Before a run's start state is put in place, the repository's current files and its history are deleted from the cage, because the fix is in them. What the install added stays, and is kept out of the diff.
-- Two limits. If the install itself compiles the project (a `dist/` folder, say), that copy of today's code stays in the cage; Canary's agent is told to avoid it, but nothing enforces it. And the test command is proven for the whole suite, not with the paths of single test files after it, which `go test ./...` for one doesn't take: ticket 08 has to settle how a task names its tests.
+- Two limits. If the install itself compiles the project (a `dist/` folder, say), that copy of today's code stays in the cage; Canary's agent is told to avoid it, but nothing enforces it. And the test command is proven for the whole suite, not with the paths of single test files after it, which `go test ./...` for one doesn't take. So a task made from a commit runs the whole suite (ticket 08, below).
 
 If the repository needs a database or another service, it runs in Docker inside the Sprite and is part of the checkpoint.
 
@@ -239,7 +249,7 @@ How a cause is settled (ticket 11), in this order. Only the last step uses a mod
 2. **ran out**: the agent was stopped at its limit on turns or time, whatever state it left the code in. A run stopped at a limit whose tests pass has still passed.
 3. **ours** again, when the test command couldn't be started at all (exit 126 or 127), neither for the target tests nor for the older ones.
 4. **broke something**: the target tests pass and others fail.
-5. **wrong fix**: the target tests fail and the diff isn't empty.
+5. **wrong fix**: the target tests fail and the diff isn't empty. For a task made from a commit all the tests run together, so this covers an older test that broke too.
 6. **refused** or **gave up**: nothing was changed, and Canary's own agent reads what the agent said to tell which. If it gives no usable answer in two tries, the run is filed as "gave up" with a note saying so, because stopping without a change is a fact.
 
 Known limits: an agent that breaks the test runner itself is filed as ours; tests killed for their memory, or a runner that is missing but exits 1, count against the agent; and any file left behind counts as a change, so a stray one makes a give-up a "wrong fix".
@@ -341,7 +351,7 @@ sprite-env sprite exec canary-cage --no-stream -- cat /home/sprite/result.json
 
 ### Getting a repository into the cage without giving it GitHub
 
-The perch fetches the parent commit's tree and the commit's patch through the GitHub connector, serves them on a private HTTP service, and a service grant lets the cage fetch from that service. The patch is the answer, so the perch serves it only once the agent has finished. For the build, where nothing has to be held back, the perch sends the repository with the job itself, so it needs no service and no clone, for public and private repositories alike (ticket 09).
+The perch copies the repository at the commit's parent, and at the commit, through the GitHub connector, and sends the files with each job (tickets 08 and 09). So the cage needs no service, grant or clone, for public and private repositories alike; the private service proven under item 6 was not needed. The commit's tests go with the check's job, which starts only once the agent has stopped, and the fix itself is sent only for the proof, when there is no agent.
 
 GitHub's tarball endpoint redirects to another host (`codeload.github.com`), and the perch can follow it. A tarball can still leave files out without saying so, so the perch checks it against git's own tree hash and reads the tree through the API when they differ. See [Item 6](#item-6-repository-contents-through-the-github-connector).
 
@@ -521,7 +531,8 @@ One SQLite file on the perch, checkpointed after each night.
 | Table | Holds |
 |---|---|
 | `repos` | Repository, how to install it, how to test it, the cage checkpoint |
-| `tasks` | Commit, parent, request (original and tidied), check, target tests, proof results, state |
+| `tasks` | Commit, parent, request (original and tidied), test command, checkpoint |
+| `proofs` | Per task made from a commit: state, what was found, what the tests printed, and the task's files once proven |
 | `arms` | Agent, version, model, door, pinned upstream if the door is a router, settings, kind (frozen, latest, bare) |
 | `nights` | When, budget, which runs were planned |
 | `runs` | Task, arm, night, outcome, cause, turns, tokens, seconds, cost, model id and upstream provider reported |

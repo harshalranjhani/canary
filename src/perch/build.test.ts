@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { builds } from "./testing/fake-cage.ts";
 import type { NetworkRule } from "./cage.ts";
-import { GREET, perchWith, readable, tempRecords, type Setup } from "./testing/harness.ts";
+import { perchWith, readable, tempRecords, type Setup } from "./testing/harness.ts";
 import { SUBMODULE, type Repository } from "./testing/repository.ts";
 
 const GREETER: Repository = {
@@ -147,22 +147,6 @@ test("a submodule is an empty folder in the Cage, as in a plain clone", async ()
   expect(await browser.built()).toContain("owner/greeter: ready");
   const sent = await new Bun.Archive(Buffer.from(cage.jobs[0]!.files["repository.b64"]!, "base64")).files();
   expect([...sent.keys()].map((path) => path.replace("./", "")).sort()).toEqual(["greet.test.ts", "greet.ts"]);
-});
-
-test("a Run of a repository's Task starts from the checkpoint made for it", async () => {
-  const task = { ...GREET, repository: "owner/greeter" };
-  const { browser, cage } = perchWith({ repository: GREETER, proposals: [COMMANDS], script: builds({}), tasks: [task] });
-  const early = await browser.askForRun();
-  expect(early.status).toBe(409);
-  expect(readable(await early.text())).toContain("The Cage hasn't been built for owner/greeter yet");
-
-  await browser.askForBuild("owner/greeter");
-  await browser.built();
-  const { checkpoint } = Bun.YAML.parse(await browser.canaryYml("owner/greeter")) as { checkpoint: string };
-  cage.log = [];
-  await browser.askForRun();
-  expect((await browser.settled())[0]!.state).toBe("passed");
-  expect(cage.log).toEqual([`restore ${checkpoint}`, "agent", "check"]);
 });
 
 test("a build that fails leaves the last one that worked in use, also after a restart", async () => {

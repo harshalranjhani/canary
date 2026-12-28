@@ -8,8 +8,11 @@ import { findConnector } from "./connectors.ts";
 import { GitHub, GitHubError, isRepositoryName } from "./github.ts";
 import { Records } from "./records.ts";
 import { OWN_AGENT } from "./own-agent.ts";
+import { packedKit, writtenKit } from "./kit.ts";
+import { prove } from "./prover.ts";
 import { attempt, type JobPlan, type RunPlan } from "./runner.ts";
-import type { Task } from "./tasks.ts";
+import { packTask, readTask } from "./task-maker.ts";
+import type { CommitTask, WrittenTask } from "./tasks.ts";
 
 export type PerchOptions = {
   cage: Cage;
@@ -19,7 +22,8 @@ export type PerchOptions = {
   records: string;
   /** The Cage with no repository in it. */
   checkpoint: string;
-  tasks: Task[];
+  /** The hand-written Tasks. */
+  tasks: WrittenTask[];
   pagePort: number;
   ownerPort: number;
   /** How often to ask the Cage whether a job has ended. */
@@ -30,6 +34,9 @@ export type PerchOptions = {
 
 export type Perch = { page: string; owner: string; stop(): Promise<void> };
 
+/** Longer than copying a repository twice can take. */
+const COPYING_SECONDS = 15 * 60;
+
 /** Starts the Perch's two services: the page, and the Owner's copy of it with controls. */
 export function startPerch(options: PerchOptions): Perch {
   const records = new Records(options.records);
@@ -37,6 +44,8 @@ export function startPerch(options: PerchOptions): Perch {
   records.saveArm(CURRENT);
   records.closeInterrupted();
   const stopping = new AbortController();
+  const { cage, pollMs, waitSeconds } = options;
+  const jobs: JobPlan = { cage, pollMs, waitSeconds, signal: stopping.signal };
 
   /** Where a connector is, or the answer that tells the Owner how to connect it. */
   async function connect(name: string) {
@@ -56,31 +65,30 @@ export function startPerch(options: PerchOptions): Perch {
     const ownDoor = await connect(OWN_AGENT.door);
     if (ownDoor instanceof Response) return ownDoor;
 
-    const checkpoint = task.repository ? records.repository(task.repository)?.built?.checkpoint : options.checkpoint;
-    if (!checkpoint) return html(notice(`The Cage hasn't been built for ${task.repository} yet.`), 409);
-
     const busy = whatIsUnderWay();
     if (busy) return html(notice(busy), 409);
 
+    const [checkpoint, kit] =
+      "commit" in task ? [task.checkpoint, packedKit(task.testCommand, records.pack(task.id))] : [options.checkpoint, writtenKit(task)];
     const id = records.begin(task.id, arm.id);
-    void carryOut(id, { task, arm, baseUrl: door.baseUrl, modelUrl: ownDoor.baseUrl, checkpoint, name: `run-${id}` });
+    void carryOut(id, { task, kit, arm, baseUrl: door.baseUrl, modelUrl: ownDoor.baseUrl, checkpoint, name: `run-${id}` });
     return Response.redirect("/", 303);
   }
 
-  /** There is one Cage, so Runs and builds go one at a time. */
+  /** There is one Cage, so Runs, builds and proofs go one at a time. */
   function whatIsUnderWay() {
     const oneAtATime = "There is one computer to run on, so they go one at a time.";
     if (records.runs().some((run) => run.outcome === null)) return `A run is already under way. ${oneAtATime}`;
     const building = records.repositories().find(({ state }) => state === "building");
-    return building ? `The Cage is being built for ${building.name}. ${oneAtATime}` : null;
+    if (building) return `The Cage is being built for ${building.name}. ${oneAtATime}`;
+    const proving = records.proofs().find(({ state }) => state === "proving");
+    return proving ? `“${proving.task.title}” is being proven. ${oneAtATime}` : null;
   }
 
   async function carryOut(id: number, run: Omit<RunPlan, keyof JobPlan>) {
-    const { cage, pollMs, waitSeconds } = options;
-    const { signal } = stopping;
-    const finished = await attempt({ cage, pollMs, waitSeconds, signal, ...run });
+    const finished = await attempt({ ...jobs, ...run });
     // A stopped Perch has closed its records; the Run is filed when it starts again.
-    if (!signal.aborted) records.finish(id, finished);
+    if (!jobs.signal.aborted) records.finish(id, finished);
   }
 
   async function buildNow(request: Request) {
@@ -101,15 +109,51 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   async function carryOutBuild(github: GitHub, modelUrl: string) {
-    const { cage, checkpoint: empty, pollMs, waitSeconds } = options;
-    const { signal } = stopping;
     try {
-      const built = await buildCage({ cage, empty, pollMs, waitSeconds, signal, github, modelUrl, arms: records.arms() });
-      if (!signal.aborted) records.finishBuild(github.repository, built);
+      const built = await buildCage({ ...jobs, empty: options.checkpoint, github, modelUrl, arms: records.arms() });
+      if (!jobs.signal.aborted) records.finishBuild(github.repository, built);
     } catch (error) {
-      if (signal.aborted) return;
+      if (jobs.signal.aborted) return;
       const output = error instanceof BuildError ? error.output : "";
       records.failBuild(github.repository, error instanceof Error ? error.message : String(error), output);
+    }
+  }
+
+  async function makeTask(request: Request) {
+    const form = await request.formData();
+    const name = String(form.get("repository") ?? "").trim();
+    const sha = String(form.get("commit") ?? "");
+    if (!isRepositoryName(name)) return html(notice("Name a repository as owner/name."), 400);
+    if (!/^[0-9a-f]{40}$/.test(sha)) return html(notice("Name a commit by its full hash."), 400);
+
+    const built = records.repository(name)?.built;
+    if (!built) return html(notice(`The Cage hasn't been built for ${name} yet.`), 409);
+    const connector = await connect("GitHub");
+    if (connector instanceof Response) return connector;
+    const github = new GitHub(connector, name);
+    const task = await readTask(github, sha, built).catch(sayWhy);
+    if (task instanceof Response) return task;
+    if (!task) return html(notice("Nothing came before this commit, so a task would have nothing to start from."), 409);
+
+    if (records.proofs().some(({ task: { id }, state }) => id === task.id && state === "proven"))
+      return html(notice(`“${task.title}” is already a proven task.`), 409);
+    const busy = whatIsUnderWay();
+    if (busy) return html(notice(busy), 409);
+
+    records.beginProof(task);
+    void carryOutProof(github, task);
+    return Response.redirect("/", 303);
+  }
+
+  async function carryOutProof(github: GitHub, task: CommitTask) {
+    try {
+      await cage.stayAwake(COPYING_SECONDS);
+      const { pack, fixed } = await packTask(github, task);
+      const kit = packedKit(task.testCommand, pack);
+      const finding = await prove({ ...jobs, checkpoint: task.checkpoint, kit, fixed: { "start.b64": fixed } });
+      if (!jobs.signal.aborted) records.finishProof(task.id, finding, pack);
+    } catch (error) {
+      if (!jobs.signal.aborted) records.failProof(task.id, error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -124,7 +168,8 @@ export function startPerch(options: PerchOptions): Perch {
   }
 
   function showPage(controls: boolean) {
-    return html(page({ tasks: records.tasks(), arms: records.arms(), runs: records.runs(), repositories: controls && records.repositories() }));
+    const owner = controls && { repositories: records.repositories(), proofs: records.proofs() };
+    return html(page({ tasks: records.tasks(), arms: records.arms(), runs: records.runs(), owner }));
   }
 
   function showRun(id: string) {
@@ -142,13 +187,8 @@ export function startPerch(options: PerchOptions): Perch {
     server.timeout(request, 120);
     const connector = await connect("GitHub");
     if (connector instanceof Response) return connector;
-    try {
-      const search = await findCandidates(new GitHub(connector, repository));
-      return html(candidatesPage(repository, search));
-    } catch (error) {
-      if (error instanceof GitHubError) return html(notice(error.message), error.status);
-      throw error;
-    }
+    const search = await findCandidates(new GitHub(connector, repository)).catch(sayWhy);
+    return search instanceof Response ? search : html(candidatesPage(repository, search));
   }
 
   const shared = {
@@ -169,6 +209,7 @@ export function startPerch(options: PerchOptions): Perch {
       ...shared,
       "/": { GET: () => showPage(true) },
       "/runs": { POST: runNow },
+      "/tasks": { POST: makeTask },
       "/candidates": { GET: showCandidates },
       "/repositories": { POST: buildNow },
       "/repositories/:owner/:name/canary.yml": { GET: canaryYml },
@@ -185,6 +226,12 @@ export function startPerch(options: PerchOptions): Perch {
       records.close();
     },
   };
+}
+
+/** Tells the Owner what GitHub's trouble was. */
+function sayWhy(error: unknown) {
+  if (error instanceof GitHubError) return html(notice(error.message), error.status);
+  throw error;
 }
 
 function html(body: string, status = 200) {

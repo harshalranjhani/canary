@@ -1,8 +1,8 @@
-import { join } from "node:path";
 import { readAgentStream, type AgentStream, type Numbers } from "./agent-stream.ts";
 import type { Arm } from "./arms.ts";
 import type { Cage, Job, JobResult } from "./cage.ts";
 import { readCause, type Cause } from "./cause.ts";
+import { cageScript, TESTS_SECONDS, type Kit } from "./kit.ts";
 import { ask } from "./own-agent.ts";
 import type { Files, Task } from "./tasks.ts";
 
@@ -33,6 +33,7 @@ export type JobPlan = {
 export type RunPlan = JobPlan & {
   checkpoint: string;
   task: Task;
+  kit: Kit;
   arm: Arm;
   /** Where the Arm's Door is, as seen from a Sprite. */
   baseUrl: string;
@@ -42,15 +43,12 @@ export type RunPlan = JobPlan & {
   name: string;
 };
 
-/** For each of the two test commands. Code that hangs its tests has failed them. */
-export const TESTS_SECONDS = 5 * 60;
 /** Longer than asking Canary's own agent once can take. */
 const THINKING_SECONDS = 3 * 60;
-const scripts = join(import.meta.dir, "../cage");
 
 /** One Arm attempts one Task once, in a Cage restored for it. */
 export async function attempt(run: RunPlan): Promise<Finished> {
-  const { cage, task, arm } = run;
+  const { cage, kit, arm } = run;
   // Filled in as the Run goes, so that whatever was seen before trouble is kept.
   const finished: Finished = {
     outcome: "failed",
@@ -75,22 +73,17 @@ export async function attempt(run: RunPlan): Promise<Finished> {
     const limit = limitReached(said, arm, outputs);
     if (!said.ended && !limit) throw new Error(`The agent broke off before it was done. ${howItEnded(outputs)}`);
 
-    const check = (await doJob(run, await checkJob(run))).outputs;
-    finished.testOutput = [
-      section(targetCheck(task), check, "target"),
-      section(beforeCheck(task), check, "before"),
-    ].join("\n");
-    const targetExit = check["target-exit"]?.trim();
-    const beforeExit = check["before-exit"]?.trim();
-    if (!targetExit || !beforeExit) throw new Error("The tests never ran.");
-    if (targetExit === "0" && beforeExit === "0") return { ...finished, outcome: "passed" };
+    const added = (outputs.added ?? "").split("\0").filter(Boolean);
+    const { passed, output, targetExit, beforeExit } = await check(run, `${run.name}-check`, kit, { added });
+    finished.testOutput = output;
+    if (passed) return { ...finished, outcome: "passed" };
 
     const { diff, transcript } = finished;
     const askOwnAgent = async (question: string) => {
       await cage.stayAwake(THINKING_SECONDS);
       return ask(run.modelUrl, question, run.signal);
     };
-    return { ...finished, ...(await readCause({ task, limit, diff, transcript, targetExit, beforeExit }, askOwnAgent)) };
+    return { ...finished, ...(await readCause({ task: run.task, limit, diff, transcript, targetExit, beforeExit }, askOwnAgent)) };
   } catch (error) {
     return { ...finished, cause: "ours", note: error instanceof Error ? error.message : String(error) };
   }
@@ -123,12 +116,12 @@ function howItEnded({ exit, errors }: JobResult["outputs"]) {
   return `It ended with ${exit?.trim() || "no status"}: ${errors?.trim() || "no message"}`;
 }
 
-async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
+async function agentJob({ name, task, kit, arm, baseUrl }: RunPlan): Promise<Job> {
   const { maxTurns, seconds, maxOutputTokens } = arm.settings;
   return {
     name: `${name}-agent`,
-    files: under("start", task.start),
-    script: await Bun.file(join(scripts, "agent.sh")).text(),
+    files: kit.start,
+    script: await cageScript("place", "agent"),
     seconds: seconds + 60,
     env: {
       REQUEST: task.request,
@@ -151,34 +144,30 @@ async function agentJob({ name, task, arm, baseUrl }: RunPlan): Promise<Job> {
   };
 }
 
-async function checkJob({ name, task }: RunPlan): Promise<Job> {
-  return {
-    name: `${name}-check`,
-    files: under("work", { ...olderTests(task), ...task.tests }),
-    script: await Bun.file(join(scripts, "check.sh")).text(),
+/** How a Task's tests ended. */
+export type Checked = {
+  passed: boolean;
+  targetExit: string;
+  /** Null when there is no second command. */
+  beforeExit: string | null;
+  output: string;
+};
+
+/** Puts the commit's tests in and runs the check, on what the agent left or, given a start state, on that. */
+export async function check(plan: JobPlan, name: string, kit: Kit, on: { added: string[] } | { start: Files }): Promise<Checked> {
+  const proof = "start" in on;
+  const { outputs } = await doJob(plan, {
+    name,
+    files: proof ? { ...on.start, ...kit.tests([]) } : kit.tests(on.added),
+    script: proof ? await cageScript("place", "check") : await cageScript("check"),
     seconds: 2 * TESTS_SECONDS + 60,
-    env: { TESTS_SECONDS: String(TESTS_SECONDS), TARGET_CHECK: targetCheck(task), BEFORE_CHECK: beforeCheck(task) },
-  };
-}
-
-/** The files of the tests that passed before, as they were: the agent may have changed or deleted them. */
-function olderTests({ start, passedBefore }: Task): Files {
-  // A test can be named within its file, as in "tests/test_api.py::test_get".
-  const files = passedBefore.map((name) => name.replace(/^\.\//, "").split("::")[0]!);
-  return Object.fromEntries(Object.entries(start).filter(([path]) => files.includes(path)));
-}
-
-const targetCheck = (task: Task) => testCommand(task, task.targetTests);
-const beforeCheck = (task: Task) => testCommand(task, task.passedBefore);
-
-function testCommand(task: Task, tests: string[]) {
-  // With no names after it the command would run every test, which is not what was asked.
-  if (tests.length === 0) return "true";
-  return [task.testCommand, ...tests.map((name) => `'${name.replaceAll("'", `'\\''`)}'`)].join(" ");
-}
-
-function under(folder: string, files: Files): Files {
-  return Object.fromEntries(Object.entries(files).map(([path, text]) => [`${folder}/${path}`, text]));
+    env: { TESTS_SECONDS: String(TESTS_SECONDS), TARGET_CHECK: kit.targetCheck, BEFORE_CHECK: kit.beforeCheck ?? "" },
+  });
+  const targetExit = outputs["target-exit"]?.trim();
+  const beforeExit = kit.beforeCheck === null ? null : outputs["before-exit"]?.trim();
+  if (!targetExit || beforeExit === undefined || beforeExit === "") throw new Error("The tests never ran.");
+  const output = [section(kit.targetCheck, outputs, "target"), ...(kit.beforeCheck === null ? [] : [section(kit.beforeCheck, outputs, "before")])];
+  return { passed: [targetExit, beforeExit ?? "0"].every((exit) => exit === "0"), targetExit, beforeExit, output: output.join("\n") };
 }
 
 function section(command: string, outputs: Record<string, string>, which: string) {

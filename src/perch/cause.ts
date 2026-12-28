@@ -15,9 +15,9 @@ export type FailedRun = {
   limit: string | null;
   diff: string;
   transcript: string;
-  /** How the two test commands ended. */
+  /** How the test commands ended. With no older tests to name, there is only one. */
   targetExit: string;
-  beforeExit: string;
+  beforeExit: string | null;
 };
 
 /** What a shell answers when it can't start a command. */
@@ -30,12 +30,12 @@ export async function readCause(run: FailedRun, askOwnAgent: (question: string) 
   const { task, limit, diff, targetExit, beforeExit } = run;
   // First, because an agent stopped halfway can leave the tests in any state.
   if (limit) return { cause: "ran out", note: `The agent was stopped at its limit of ${limit}.` };
-  // If either set of tests could start, the test runner is there. With no older tests, only one was tried.
-  const tried = task.passedBefore.length ? [targetExit, beforeExit] : [targetExit];
-  if (tried.every((exit) => NOT_STARTED.includes(exit)))
+  // If either set of tests could start, the test runner is there.
+  if ([targetExit, beforeExit ?? targetExit].every((exit) => NOT_STARTED.includes(exit)))
     return { cause: "ours", note: "The test command couldn't be started." };
   if (targetExit === "0") return { cause: "broke something", note: null };
-  if (diff.trim()) return { cause: "wrong fix", note: null };
+  if (diff.trim())
+    return { cause: "wrong fix", note: "commit" in task ? "All the tests run together here, so it could be an older one that fails." : null };
 
   const question = refusedOrGaveUp(run);
   for (let i = 0; i < TRIES; i++) {

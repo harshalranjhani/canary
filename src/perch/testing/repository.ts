@@ -27,24 +27,27 @@ export type Repository = {
 
 type Detail = {
   sha: string;
-  commit: { message: string; committer: { date: string } };
+  commit: { message: string; committer: { date: string }; tree: { sha: string } };
   parents: { sha: string }[];
   files: { filename: string; status: string; additions: number; deletions: number }[];
 };
 
 /** GitHub's API for one repository: a real git repository is made from the commits, and git says what each changed. */
 export function fakeGitHub(repository: Repository) {
-  const { details, pulls, head } = build(repository.commits);
+  const { dir, details, pulls } = build(repository.commits);
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args]).stdout;
   const { name, issues = {}, isPrivate = false, refuses } = repository;
   const issue = (n: number) => {
     const { pull, ...text } = issues[n]!;
     return { number: n, ...text, ...(pull && { pull_request: {} }) };
   };
 
-  return (path: string, query: URLSearchParams): Response => {
+  const remove = () => rmSync(dir, { recursive: true });
+  const answer = (path: string, query: URLSearchParams): Response => {
     if (path === `/repos/${name}`) return Response.json({ private: isPrivate, default_branch: "main" });
     // GitHub sends whoever wants a tarball on to another host.
-    if (path === "/codeload") return new Response(new Uint8Array(head!.tarball));
+    if (path === "/codeload")
+      return new Response(new Uint8Array(git("archive", "--format=tar.gz", "--prefix=owner-repository/", query.get("commit")!)));
     const [, asked, rest] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(.+)$/) ?? [];
     const missing = Response.json({ message: "Not Found" }, { status: 404 });
     if (asked !== name || !rest) return missing;
@@ -55,20 +58,21 @@ export function fakeGitHub(repository: Repository) {
       const from = (Number(query.get("page") ?? 1) - 1) * size;
       return Response.json(details.slice(from, from + size).map(({ files, ...listed }) => listed));
     }
-    if (head && rest === `tarball/${details[0]!.sha}`)
-      return new Response(null, { status: 302, headers: { location: `/github/codeload` } });
-    if (head && rest === `git/trees/${head.tree}`)
-      return Response.json({ truncated: false, tree: head.entries.map(({ content, ...entry }) => entry) });
-    const blob = head?.entries.find(({ sha }) => rest === `git/blobs/${sha}`);
-    if (blob) return Response.json({ encoding: "base64", content: blob.content });
-    if (rest === "commits/main") return Response.json({ ...details[0], commit: { ...details[0]!.commit, tree: { sha: head!.tree } } });
     const [kind, id, more] = rest.split("/");
+    if (kind === "tarball" && details.some(({ sha }) => sha === id))
+      return new Response(null, { status: 302, headers: { location: `/github/codeload?commit=${id}` } });
+    if (kind === "git" && id === "trees") {
+      const entries = [...git("ls-tree", "-r", more!).toString().matchAll(/^(\d+) (\w+) (\w+)\t(.+)$/gm)];
+      return Response.json({ truncated: false, tree: entries.map(([, mode, type, sha, path]) => ({ mode, type, sha, path })) });
+    }
+    if (kind === "git" && id === "blobs") return Response.json({ encoding: "base64", content: git("cat-file", "blob", more!).toString("base64") });
     if (kind === "issues" && issues[Number(id)]) return Response.json(issue(Number(id)));
-    const detail = details.find((d) => d.sha === id);
+    const detail = id === "main" ? details[0] : details.find((d) => d.sha === id);
     if (kind !== "commits" || !detail) return missing;
     if (more === "pulls") return Response.json(pulls.has(detail.sha) ? [issue(pulls.get(detail.sha)!)] : []);
     return Response.json(detail);
   };
+  return { answer, remove };
 }
 
 function build(commits: Commit[]) {
@@ -101,31 +105,26 @@ function build(commits: Commit[]) {
     };
     commits.reduce((tip, commit) => write(commit, tip, "main"), 0);
     git(["init", "--quiet", "--bare"]);
-    if (!commits.length) return { details: [], pulls, head: null };
+    if (!commits.length) return { dir, details: [], pulls };
     git(["fast-import", "--quiet", "--force", `--export-marks=${join(dir, "marks")}`], script);
     for (const [, made, sha] of readFileSync(join(dir, "marks"), "utf8").matchAll(/^:(\d+) (\w+)$/gm))
       if (pullByMark.has(Number(made))) pulls.set(sha!, pullByMark.get(Number(made))!);
     const log = ["log", "main", "--diff-merges=first-parent", "--raw", "--numstat", "--no-renames"];
-    const entries = [...git(["ls-tree", "-r", "main"]).matchAll(/^(\d+) (\w+) (\w+)\t(.+)$/gm)].map(([, mode, type, sha, path]) => ({
-      ...{ mode: mode!, type: type!, sha: sha!, path: path! },
-      content: type === "blob" ? Buffer.from(git(["cat-file", "blob", sha!])).toString("base64") : "",
-    }));
-    const tarball = Bun.spawnSync(["git", "-C", dir, "archive", "--format=tar.gz", "--prefix=owner-repository/", "main"]).stdout;
-    const head = { tree: git(["rev-parse", "main^{tree}"]).trim(), entries, tarball };
-    return { head, details: git([...log, "--format=%x1e%H%x1f%P%x1f%cI%x1f%B%x1f"]).split("\x1e").slice(1).map(readCommit), pulls };
-  } finally {
+    return { dir, details: git([...log, "--format=%x1e%H%x1f%T%x1f%P%x1f%cI%x1f%B%x1f"]).split("\x1e").slice(1).map(readCommit), pulls };
+  } catch (error) {
     rmSync(dir, { recursive: true });
+    throw error;
   }
 }
 
 const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
 
 function readCommit(entry: string): Detail {
-  const [sha, parents, date, message, changes] = entry.split("\x1f") as [string, string, string, string, string];
+  const [sha, tree, parents, date, message, changes] = entry.split("\x1f") as [string, string, string, string, string, string];
   const status = new Map([...changes.matchAll(/^:.* ([AMD])\t(.+)$/gm)].map(([, letter, path]) => [path, STATUS[letter!]!]));
   return {
     sha,
-    commit: { message: message.trimEnd(), committer: { date } },
+    commit: { message: message.trimEnd(), committer: { date }, tree: { sha: tree } },
     parents: parents.split(" ").filter(Boolean).map((parent) => ({ sha: parent })),
     files: [...changes.matchAll(/^(\d+)\t(\d+)\t(.+)$/gm)].map(([, additions, deletions, filename]) => ({
       filename: filename!,

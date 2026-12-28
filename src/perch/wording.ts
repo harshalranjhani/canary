@@ -13,13 +13,20 @@ const EMPTY = new Set(
 );
 const words = new Intl.Segmenter("en", { granularity: "word" });
 
+/** Leaves out what tools add to a message and nobody asked for. Each has to look exactly like it, since what is left is what the agent is asked. */
+export function withoutBoilerplate(text: string, instead: string) {
+  return text
+    .replace(/^[ \t]*<!--[^]*?-->/gm, instead) // notes in a template
+    .replace(/^(signed-off|co-authored|co-developed|reviewed|acked|tested|reported|suggested|helped|approved)-by: .*$/gim, instead)
+    .replace(/^change-id: I[0-9a-f]+$/gim, instead)
+    .replace(/^\W*generated (with|by) \[.*$/gim, instead)
+    .replace(/^\(cherry picked from commit \w+\)$/gm, instead)
+    .replace(/^Merge (pull request|branch|remote-tracking branch|tag) .*$/gm, instead);
+}
+
 /** How many words of a text say something about what was wanted. */
 export function tellingWords(text: string) {
-  const plain = text
-    .replace(/<!--[^]*?-->/g, " ")
-    .replace(/^[A-Z][\w-]*-(by|id): .*$/gim, " ") // trailers
-    .replace(/^\W*(generated (with|by)|cherry picked from) .*$/gim, " ")
-    .replace(/^Merge (pull request|branch|remote-tracking branch|tag) .*$/gm, " ")
+  const plain = withoutBoilerplate(text, " ")
     .replace(/^#\s.*$/gm, " ") // git's list of conflicts
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[\w./-]*#\d+/g, " ")

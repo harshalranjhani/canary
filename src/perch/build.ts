@@ -4,9 +4,10 @@ import type { Arm } from "./arms.ts";
 import type { NetworkRule } from "./cage.ts";
 import { isTest } from "./candidates.ts";
 import type { GitHub } from "./github.ts";
+import { cageScript, TESTS_SECONDS } from "./kit.ts";
 import { ask, readObject } from "./own-agent.ts";
 import { copyRepository, type Copy } from "./repository-copy.ts";
-import { doJob, TESTS_SECONDS, type JobPlan } from "./runner.ts";
+import { doJob, type JobPlan } from "./runner.ts";
 
 export type Commands = { install: string; test: string };
 
@@ -119,7 +120,7 @@ async function tryCommands(plan: BuildPlan, { install, test }: Commands, files: 
     doJob(plan, {
       name: "build",
       files,
-      script: await Bun.file(join(import.meta.dir, "../cage/build.sh")).text(),
+      script: await cageScript("build"),
       env: { INSTALL: install, TEST: test, INSTALL_SECONDS: String(INSTALL_SECONDS), TESTS_SECONDS: String(TESTS_SECONDS) },
       seconds: INSTALL_SECONDS + 2 * TESTS_SECONDS + 120,
     }),

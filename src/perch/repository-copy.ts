@@ -10,7 +10,10 @@ export type Copy = {
   folder: string;
   /** Every ordinary file, by its path in the repository. */
   files: string[];
-  tarball(): Promise<Buffer>;
+  /** Every symbolic link. */
+  links: string[];
+  /** Packs everything, or only the files named. */
+  tarball(only?: string[]): Promise<Buffer>;
   remove(): Promise<void>;
 };
 
@@ -42,10 +45,16 @@ export async function copyRepository(github: GitHub, commit: string, tree: strin
       const submodules = await repair(github, tree, folder, await held());
       if ((await hash(submodules)) !== tree) throw new GitHubError("The copy GitHub gave isn't the same as the repository.");
     }
+    const all = await held();
+    const ofKind = (kind: string) => all.filter(({ mode }) => mode.startsWith(kind)).map(({ path }) => path);
     return {
       folder,
-      files: (await held()).filter(({ mode }) => mode.startsWith("100")).map(({ path }) => path),
-      tarball: async () => Buffer.from(await git`tar cz --exclude=./.git .`.arrayBuffer()),
+      files: ofKind("100"),
+      links: ofKind("120"),
+      tarball: async (only) => {
+        const packing = only ? git`tar cz --null -T - < ${Buffer.from(only.join("\0"))}` : git`tar cz --exclude=./.git .`;
+        return Buffer.from(await packing.arrayBuffer());
+      },
       remove,
     };
   } catch (error) {

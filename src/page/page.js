@@ -1,4 +1,4 @@
-// Everything works without this script; it opens Runs in the drawer and keeps the squares and the builds current.
+// Everything works without this script; it opens Runs in the drawer and keeps the squares, the proofs and the builds current.
 const drawer = document.getElementById("drawer");
 const opened = document.getElementById("opened");
 
@@ -18,10 +18,10 @@ document.addEventListener("click", async (event) => {
 });
 
 async function refresh() {
-  if (!document.querySelector("#evidence .running, #repositories .building")) return;
+  if (!document.querySelector("#evidence .running, #tasks .proving, #repositories .building")) return;
   try {
     const now = await load("/");
-    for (const id of ["evidence", "repositories"]) {
+    for (const id of ["evidence", "tasks", "repositories"]) {
       const section = now.getElementById(id);
       if (section) document.getElementById(id).replaceWith(section);
     }
