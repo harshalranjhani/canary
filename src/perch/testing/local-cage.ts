@@ -65,7 +65,9 @@ export class LocalCage implements Cage {
     });
   }
 
+  /** Waits for the job, which costs less than being asked again and again. */
   async readResult() {
+    await this.running?.exited;
     const result = Bun.file(join(this.folder, "result.b64"));
     if (!(await result.exists())) return null;
     return JSON.parse(Buffer.from(Bun.gunzipSync(Buffer.from(await result.text(), "base64"))).toString()) as JobResult;

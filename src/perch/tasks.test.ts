@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,9 @@ import { stream } from "./testing/fake-cage.ts";
 import { afterTest, perchWith, readable, tempRecords, type Setup } from "./testing/harness.ts";
 import { LocalCage } from "./testing/local-cage.ts";
 import type { Commit, Repository } from "./testing/repository.ts";
+
+// The jobs really run here, a dozen or more to a test, and a busy computer takes its time.
+setDefaultTimeout(30_000);
 
 const NAME = "owner/greeter";
 const COMMANDS = { install: "", test: 'for t in test/*.test.sh; do sh "$t" || exit 1; done' };

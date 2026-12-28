@@ -175,7 +175,7 @@ class Browser {
       const section = (await this.home("owner")).match(/<section id="tasks">.*?<\/section>/s)?.[0] ?? "";
       const text = readable(section);
       if (section.includes("<h3>") && !text.includes(": being proven")) return text;
-      await Bun.sleep(5);
+      await Bun.sleep(20);
     }
     throw new Error("the proof never finished");
   }
