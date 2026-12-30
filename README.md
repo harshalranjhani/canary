@@ -1,29 +1,59 @@
 # Canary
 
-A personal agent that keeps watch on the coding agent you pay for. Every night it replays tasks taken from your own git history on an identical restored computer, and in the morning it tells you whether the agent got worse, with the evidence.
+**Did my coding agent get worse, or did I just give it a harder job?**
 
-## Get your own
+Canary is a personal agent that replays fixes from your GitHub history on Fly.io Sprites. It watches how often your coding agent passes the original tests and shows you the exact Runs behind a change.
 
-With the [Fly CLI](https://fly.io/docs/flyctl/install/) installed and signed in, run this on your computer:
+[**Watch the 62-second demo**](docs/demo/README.md) · [Download the narrated MP4](https://raw.githubusercontent.com/harshalranjhani/canary/main/docs/demo/canary.mp4) · [Install Canary](#install-canary)
+
+[![A Singing canary reporting no change over five nights across four tasks](docs/demo/canary.png)](docs/demo/README.md)
+
+*The screenshots and video use sample results. The drill runs at an accelerated pace in the video.*
+
+## From a commit to a verdict
+
+1. **Pick a repository.** Canary looks for small commits that changed both code and tests. You choose which ones to keep.
+2. **Prove each Task.** The commit’s tests must fail three times on the parent and pass three times with the fix. If they pass either way, the Task cannot tell you whether the agent solved it.
+3. **Run a Night.** Every attempt starts from a restored checkpoint. The agent gets the request and the earlier code. Canary puts the original tests back before scoring the result.
+4. **Read the evidence.** Each square is one Run. Open it to see the request, transcript, diff, test output, elapsed time and cost. Compare models side by side or press the bird to hear a spoken report when a Song is ready.
+
+| A drop in pass rate | Inside one Run |
+| --- | --- |
+| [![Nightly pass rates and a grid of passed and failed Runs](docs/demo/evidence.png)](docs/demo/evidence.png) | [![A reminder fix with its diff and passing tests](docs/demo/run.png)](docs/demo/run.png) |
+
+Canary is **Asleep** until it has enough evidence. Normally the first seven Nights establish a Baseline. Canary compares each Arm against its own Baseline over up to seven subsequent Nights. It goes **Quiet** when it detects a significant drop of at least ten percentage points. Otherwise it’s **Singing**. A change in the mix of Tasks can also move the pass rate, so inspect the grid before drawing conclusions.
+
+### Try the drill
+
+Once an Arm has a Task it usually passes, press **Make the model worse**. A weaker model gets three attempts. The drill has its own verdict and never changes the nightly record. Live drills use model credit.
+
+![A sample drill where the weaker model failed three attempts](docs/demo/drill.png)
+
+## Install Canary
+
+Sign in with the [Fly CLI](https://fly.io/docs/flyctl/install/) and leave room for two Sprites in your organisation. Review the [installer](scripts/install.sh), then run it on your computer.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
 ```
 
-It makes two Sprites in your own Fly.io organisation and prints the address of your setup screen, which asks you to connect GitHub and OpenRouter in the Fly dashboard. Limit the GitHub and Deepgram connectors to Sprites with the label `perch`, so that the agent being measured can't reach them. Run the command again, with the same settings if you gave it any, to update.
+Open the printed setup URL while signed in to Fly. Connect **GitHub** and **OpenRouter** in the Fly dashboard. **Deepgram** is optional for spoken reports. Limit GitHub and Deepgram to the `perch` label. Keep credentials in the connectors.
 
-## About
+Choose a repository and commits, then review **both** the first comparison limit and the nightly budget before pressing **Start**. Model calls cost money. Canary plans from estimated costs, so an unexpectedly expensive Run can exceed the estimate. Set a provider spending cap too.
 
-Built on Fly.io Sprites for Hack-mas 2026. The plan is in [spec.md](spec.md). So far one Run works end to end: a Task from [tasks/](tasks/) is attempted in a restored Cage, checked by its tests, and shown on the page with its evidence. Canary can also build the Cage for a repository: its own agent works out how to install and test it, and what worked is checkpointed. The Owner can also name one of their GitHub repositories and see which of its commits would make good Tasks. A chosen commit becomes a Task once its tests have failed three times without the fix and passed three times with it.
+Run the installer again with the same settings to update when Canary is idle. Both web services start private. Only share the Visitor service using the command in the Owner controls. Public repositories can expose transcripts and diffs. For private repositories, Visitors see outcomes only. Turn sharing off before changing repository visibility.
 
-Every night each Arm attempts as many Tasks as the budget covers, and the Tasks take turns when not all of them fit. On their own copy of the page, behind Fly's login, the Owner can start a Night at once and change the budget and the time.
+## Why two Sprites?
 
-A new Owner starts at `/setup` on their own copy of the page: connect GitHub and OpenRouter, pick a repository, choose commits, and press Start. Canary then builds the Cage, proves the Tasks and compares two Arms on them.
+| Sprite | What it does | What persists |
+| --- | --- | --- |
+| **Perch** | Wakes on a Fly schedule, reads GitHub, plans Runs, serves the page and makes the Song | SQLite records, evidence, settings and reports |
+| **Cage** | Installs the repository, runs the coding agent and checks its work | A checkpoint of the prepared environment, restored before each attempt |
 
-The page shows whether the canary is Singing, Quiet or Asleep, with one sentence saying why, then the evidence by Night, the agents compared, and how it is kept honest. With Deepgram connected, pressing the canary plays the Song: the last Night's report, spoken.
+The Perch uses grants to execute commands, checkpoint and restore the Cage. A network policy limits the Cage to package registries. If a Node repository’s tests explicitly request PostgreSQL through `TEST_DATABASE_URL`, Canary can start a disposable local PostgreSQL 16 database inside the Cage. It never needs a production database URL.
 
-The page is private until the Owner makes it public, with a command their controls show. Visitors then see everything of a public repository, and only the outcomes of a private one.
+## Development
 
-The Owner can also try any model their connectors offer: Canary shows the cost, has the model attempt the Tasks at once through one pinned upstream, and puts it beside the others.
+Canary uses Bun’s HTTP server, SQLite and test runner. There is no build step. Run `bun test` with Bun 1.4.2. The tests use fake connectors and local stand-ins for Sprites.
 
-Run the tests with `bun test`. There is nothing to install.
+Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/). [Design and experiments](spec.md) · [Glossary](GLOSSARY.md) · [Architecture decisions](docs/adr/)
