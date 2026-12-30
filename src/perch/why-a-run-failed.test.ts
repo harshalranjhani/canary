@@ -32,6 +32,7 @@ const fromFacts: [what: string, script: Script, cause: string, why: string][] = 
   ["both the target tests and older ones fail", run({}, { ...TARGET_FAILS, ...OTHERS_FAIL }), "wrong fix", "The agent changed code, and the task's own tests still fail."],
   ["the target tests pass and others now fail", run({}, OTHERS_FAIL), "broke something", "The task's own tests pass, and tests that passed before now fail."],
   ["the older tests ran, so the test runner is there, but the target tests couldn't start", run({}, { "target-exit": "127" }), "wrong fix", "The agent changed code, and the task's own tests still fail."],
+  ["the agent hit its output limit", run({ stream: stream([answered], { is_error: true, terminal_reason: "api_error", api_error: "max_output_tokens" }) }, TARGET_FAILS), "ran out", "The agent was stopped at its limit of 8000 output tokens."],
   ["the agent hit its limit on turns", run(OUT_OF_TURNS, TARGET_FAILS), "ran out", "The agent was stopped at its limit of 30 turns."],
   ["the agent hit its limit on turns without a change", run({ ...OUT_OF_TURNS, ...NO_CHANGE }, TARGET_FAILS), "ran out", "The agent was stopped at its limit of 30 turns."],
   ["the agent hit its limit on time", run({ stream: CUT_OFF, exit: "124", seconds: "900.0" }, TARGET_FAILS), "ran out", "The agent was stopped at its limit of 15 minutes."],

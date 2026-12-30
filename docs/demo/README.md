@@ -4,9 +4,17 @@
 
 Canary replays fixes from your GitHub history to answer one question. **Is your coding agent getting worse at your work?**
 
-![Recorded drill showing three failures and a Quiet canary](drill.gif)
+## Replay a real drill
 
-This accelerated drill uses sample data. The weaker model misses three Tasks that the regular model usually solves. The bird goes Quiet for the drill, and the nightly record stays intact.
+[**Download the interactive replay**](https://raw.githubusercontent.com/harshalranjhani/canary/main/src/page/demo.html) and open the HTML file in a browser. Press **Make the model worse**, then open each Run to see its diff and test output. No login, installation or model credit is needed.
+
+![Recorded drill on Fly Sprites showing DeepSeek passing and Mistral Nemo giving up three times](recording.gif)
+
+On 30 December, DeepSeek V4.1 Flash passed all seven tests for [Durations with days](../../tasks/durations-with-days). Mistral Nemo left the code unchanged on all three attempts in this drill. Two earlier drills encountered provider errors. This accelerated replay shows the completed drill.
+
+## Video walkthrough
+
+The narrated video uses sample data. The weaker model misses three Tasks that the regular model usually solves. The bird goes Quiet for the drill, and the nightly record stays intact.
 
 | Time | What to watch for |
 | --- | --- |

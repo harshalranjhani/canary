@@ -276,3 +276,14 @@ test("with nothing passed yet there is nothing to make worse", async () => {
   expect(text).toContain("has to pass a task");
   expect(cage.log).toEqual([]);
 });
+
+test("without a passing Task the Owner can replay the example instead of starting an impossible drill", async () => {
+  const { browser, cage, perch } = perchWith({});
+  cage.script = { ...passing(), check: weaker(false).check };
+  await browser.runOn("2026-12-28");
+  const { html } = await browser.firstScreen("owner");
+  expect(html).not.toContain("Make the model worse");
+  expect(html).toContain('href="/demo"');
+  const response = await fetch(new URL("/demo", perch.owner));
+  expect(await response.text()).toContain("Recorded drill");
+});

@@ -25,6 +25,8 @@ Canary is **Asleep** until it has enough evidence. Normally the first seven Nigh
 
 ### Try the drill
 
+[Replay a real drill on Fly Sprites](docs/demo/README.md#replay-a-real-drill) or open `/demo` on your Perch. The recording uses the bundled duration Task and stays separate from your results.
+
 Once an Arm has a Task it usually passes, press **Make the model worse**. A weaker model gets three attempts. The drill has its own verdict and never changes the nightly record. Live drills use model credit.
 
 ![A sample drill where the weaker model failed three attempts](docs/demo/drill.png)

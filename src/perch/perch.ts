@@ -722,7 +722,7 @@ export function startPerch(options: PerchOptions): Perch {
     const song = songNow(shown, nights, found);
     const visitors = records.visitorsMayDrill();
     const drill = { model: weaken(found.arms[0]!, records.weakerModel()).model, visitors };
-    const mayDrill = (forOwner !== null || visitors) && found.runs.length > 0;
+    const mayDrill = (forOwner !== null || visitors) && planDrill(found.tasks, found.arms[0]!, found.runs).length > 0;
     const owner = forOwner ? { ...forOwner, drill, setup: setupNow() } : null;
     return html(page({ ...found, nights, song, mayDrill, repositories: shown.repositories(), proofs: shown.proofs(), owner }));
   }
@@ -792,6 +792,7 @@ export function startPerch(options: PerchOptions): Perch {
     "/repositories/:owner/:name/canary.yml": {
       GET: (request: Bun.BunRequest<"/repositories/:owner/:name/canary.yml">) => canaryYml(shown, request),
     },
+    "/demo": { GET: () => asset("demo.html") },
     "/style.css": { GET: () => asset("style.css") },
     "/page.js": { GET: () => asset("page.js") },
   });

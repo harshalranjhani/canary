@@ -107,7 +107,8 @@ function checkWhoAnswered({ numbers, version, doorError }: AgentStream, arm: Arm
 }
 
 /** The limit that stopped the agent, in words, if one did. */
-function limitReached({ outOfTurns }: AgentStream, { settings }: Arm, { exit, seconds }: JobResult["outputs"]) {
+function limitReached({ outOfTurns, outOfTokens }: AgentStream, { settings }: Arm, { exit, seconds }: JobResult["outputs"]) {
+  if (outOfTokens) return `${settings.maxOutputTokens} output tokens`;
   if (outOfTurns) return `${settings.maxTurns} turns`;
   // `timeout` answers 137 when it had to kill the agent, and so does an agent killed for its memory, but sooner.
   const status = exit?.trim();

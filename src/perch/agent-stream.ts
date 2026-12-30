@@ -23,6 +23,7 @@ export type AgentStream = {
   ended: boolean;
   /** Whether it was its limit on turns that stopped it. */
   outOfTurns: boolean;
+  outOfTokens: boolean;
 };
 
 /** Reads Claude Code's stream-json output (spec.md, items 1, 3, 4, 5 and 11). The prices are for a Door that doesn't say what an answer cost. */
@@ -36,6 +37,7 @@ export function readAgentStream(text: string, prices?: Prices): AgentStream {
   let stopReason: string | null = null;
   let ended = false;
   let outOfTurns = false;
+  let outOfTokens = false;
 
   for (const line of parseLines(text)) {
     if (line.type !== "stream_event") {
@@ -46,10 +48,11 @@ export function readAgentStream(text: string, prices?: Prices): AgentStream {
         ended = line.subtype !== "error_during_execution";
         outOfTurns = line.subtype === "error_max_turns";
         // `subtype` still says "success" here (spec.md, item 5).
+        outOfTokens = line.is_error === true && line.api_error === "max_output_tokens";
         const status = line.api_error_status ?? null;
         // The agent can report the model's own refusal as an API error too.
         const byModel = status === null && stopReason === "refusal";
-        if (line.is_error && line.terminal_reason === "api_error" && !byModel) doorError = status ?? "no status";
+        if (line.is_error && line.terminal_reason === "api_error" && !byModel && !outOfTokens) doorError = status ?? "no status";
       }
       continue;
     }
@@ -80,6 +83,7 @@ export function readAgentStream(text: string, prices?: Prices): AgentStream {
     doorError,
     ended,
     outOfTurns,
+    outOfTokens,
   };
 }
 

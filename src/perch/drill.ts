@@ -19,7 +19,7 @@ export function weaken(real: Arm, model: string | null): Arm {
  * The quickest Tasks among those the real model usually passes, so that failing them means something.
  * With fewer than three, they are attempted again. Empty when the model passes none.
  */
-export function planDrill(tasks: Task[], arm: Arm, runs: Run[]): Drill["plan"] {
+export function planDrill(tasks: Pick<Task, "id">[], arm: Arm, runs: Run[]): Drill["plan"] {
   const quickest = tasks
     .flatMap(({ id }) => {
       const its = runs.filter((run) => run.task === id && run.arm === arm.id && isCounted(run));

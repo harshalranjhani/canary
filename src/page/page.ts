@@ -71,7 +71,7 @@ export function page({ owner, song, mayDrill, tried, ...watched }: Shown) {
     html`<header id="first">
 ${song === null ? canary(verdict.state) : html`<a class="singer" href="/songs/${song}" aria-label="The canary is ${verdict.state}: hear the Song" title="Hear the Song">${canary(verdict.state)}</a>`}
 <h1>${verdict.sentence}</h1>
-<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner ? wayToSetup(owner.setup, shown.proofs, !mayDrill) : html`<button${!mayDrill && html` class="primary"`} popovertarget="get-your-own">Get your own Canary</button>`}</div>
+<div class="action">${mayDrill && html`<form method="post" action="/drill"><button class="primary">Make the model worse</button></form>`}${owner && !mayDrill && watched.runs.length > 0 && html`<a class="button primary" href="/demo">Replay an example drill</a>`}${owner ? wayToSetup(owner.setup, shown.proofs, !mayDrill) : html`<button${!mayDrill && html` class="primary"`} popovertarget="get-your-own">Get your own Canary</button>`}</div>
 </header>
 <main>
 ${owner && yourControls(owner, shown)}
