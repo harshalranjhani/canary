@@ -26,7 +26,8 @@ export type Pack = {
 export const TESTS_SECONDS = 5 * 60;
 
 export async function cageScript(...names: ("place" | "agent" | "check" | "build")[]) {
-  const scripts = names.map((name) => Bun.file(join(import.meta.dir, `../cage/${name}.sh`)).text());
+  const parts = names.some((name) => name === "check" || name === "build") ? ["postgres", ...names] : names;
+  const scripts = parts.map((name) => Bun.file(join(import.meta.dir, `../cage/${name}.sh`)).text());
   return (await Promise.all(scripts)).join("\n");
 }
 

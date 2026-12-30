@@ -13,6 +13,7 @@ if [ -f "$HOME/tests.b64" ]; then
   base64 -d "$HOME/tests.b64" | tar xzm || exit 1
   rm "$HOME/tests.b64" "$HOME/test-files"
 fi
+prepare_database >"$OUT/database-log" 2>&1 || { echo failed >"$OUT/database-error"; exit 1; }
 timeout -k 10 "$TESTS_SECONDS" sh -c "$TARGET_CHECK" </dev/null >"$OUT/target-output" 2>&1
 echo $? >"$OUT/target-exit"
 [ -n "$BEFORE_CHECK" ] || exit 0

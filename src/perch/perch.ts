@@ -633,9 +633,9 @@ export function startPerch(options: PerchOptions): Perch {
     if (jobs.signal.aborted) return null;
     const tasks = records.tasks().filter(({ id }) => read.some((task) => task.id === id));
     if (tasks.length === 0) {
-      const wasRejected = records.proofs().some(({ task: { id }, state }) => state === "rejected" && read.some((task) => task.id === id));
+      const allRejected = read.length > 0 && read.every(({ id }) => records.proofs().some(({ task, state }) => state === "rejected" && task.id === id));
       throw new Error(
-        wasRejected
+        allRejected
           ? "None of these commits makes a fair task, so there is nothing to compare on. Beside each is what was found."
           : "Canary couldn't find out whether these commits make fair tasks. That is no fault of theirs: beside each is what went wrong.",
       );

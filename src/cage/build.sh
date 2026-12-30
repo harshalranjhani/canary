@@ -19,6 +19,7 @@ try_command() {
 
 # Compiled copies of today's code would give the agent a look at the fixes.
 export PYTHONDONTWRITEBYTECODE=1
+prepare_database >"$OUT/database-log" 2>&1 || { echo failed >"$OUT/database-error"; exit 1; }
 try_command install "$INSTALL_SECONDS" "$INSTALL" && try_command test "$TESTS_SECONDS" "$TEST"
 worked=$?
 # Asked only now, in case the install changed it.

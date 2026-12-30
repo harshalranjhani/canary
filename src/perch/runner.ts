@@ -168,9 +168,13 @@ export async function check(plan: JobPlan, name: string, kit: Kit, on: { added: 
     seconds: 2 * TESTS_SECONDS + 60,
     env: { TESTS_SECONDS: String(TESTS_SECONDS), TARGET_CHECK: kit.targetCheck, BEFORE_CHECK: kit.beforeCheck ?? "" },
   });
+  if (outputs["database-error"]) throw new Error("The temporary PostgreSQL test database could not start. Try again.");
   const targetExit = outputs["target-exit"]?.trim();
   const beforeExit = kit.beforeCheck === null ? null : outputs["before-exit"]?.trim();
   if (!targetExit || beforeExit === undefined || beforeExit === "") throw new Error("The tests never ran.");
+  // Node's test runner exits successfully even if every suite skipped.
+  if (targetExit === "0" && /^(?:ℹ |# )tests 0\s*$/m.test(outputs["target-output"] ?? ""))
+    throw new Error("The test command ran zero tests. Check for skipped suites or missing test services.");
   const output = [section(kit.targetCheck, outputs, "target"), ...(kit.beforeCheck === null ? [] : [section(kit.beforeCheck, outputs, "before")])];
   return { passed: [targetExit, beforeExit ?? "0"].every((exit) => exit === "0"), targetExit, beforeExit, output: output.join("\n") };
 }

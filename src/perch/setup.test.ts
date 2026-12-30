@@ -311,3 +311,19 @@ test("a ticked commit that is no longer a candidate isn't dropped without a word
   expect(setup.text).toContain("no longer among the candidates");
   expect(cage.log).toEqual([]);
 });
+
+test("an interrupted proof alongside a rejection leaves setup open to retry", async () => {
+  const { setup, cage } = empty();
+  const restore = cage.restore.bind(cage);
+  let proofs = 0;
+  cage.restore = async (checkpoint) => {
+    if (checkpoint !== "built" && ++proofs === 1) throw new Error("Fly is still busy.");
+    await restore(checkpoint);
+  };
+  await toStart(setup);
+  await setup.press("Start");
+  await setup.until("Setup stopped.");
+  expect(setup.text).toContain("Fly is still busy.");
+  expect(setup.text).toContain("Rejected. Its tests pass without the fix.");
+  expect(setup.text).toContain("couldn't find out whether");
+});

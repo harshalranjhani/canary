@@ -127,6 +127,7 @@ async function tryCommands(plan: BuildPlan, { install, test }: Commands, files: 
       seconds: INSTALL_SECONDS + 2 * TESTS_SECONDS + 120,
     }),
   );
+  if (outputs["database-error"]) throw new BuildError("Starting temporary PostgreSQL", "The test database could not start.", outputs["database-log"]);
   const ending = (name: string) => outputs[`${name}-exit`]?.trim();
   if (!ending("install")) throw new BuildError("Copying the repository into the Cage", "It couldn't be unpacked there.");
 

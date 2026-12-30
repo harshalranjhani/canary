@@ -287,3 +287,10 @@ test("a Visitor reads why a public repository's commit was rejected, and can't m
   expect(readable(page)).toContain("Explain how to greet the world: rejected");
   expect(page).not.toContain('action="/tasks"');
 });
+
+test("a successful command with zero Node tests cannot reject or prove a commit", async () => {
+  const skipped = { ...NOTHING_NEW, files: { ...NOTHING_NEW.files, "test/skip.test.sh": 'echo "ℹ tests 0"\n' } };
+  const { browser } = await built([FIRST, skipped]);
+  await browser.askForTask(NAME, skipped.message);
+  expect(await browser.proven()).toContain("The test command ran zero tests");
+});
