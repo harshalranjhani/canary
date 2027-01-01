@@ -43,7 +43,7 @@ Open the printed setup URL while signed in to Fly. Connect **GitHub** and **Open
 
 Choose a repository and commits, then review **both** the first comparison limit and the nightly budget before pressing **Start**. Model calls cost money. Canary plans from estimated costs, so an unexpectedly expensive Run can exceed the estimate. Set a provider spending cap too.
 
-Run the installer again with the same settings to update when Canary is idle. Both web services start private. Only share the Visitor service using the command in the Owner controls. Public repositories can expose transcripts and diffs. For private repositories, Visitors see outcomes only. Turn sharing off before changing repository visibility.
+Run the installer again with the same settings to update Canary when it is idle. Both web services start private. Only share the Visitor service using the command in the Owner controls. Public repositories can expose transcripts and diffs. For private repositories, Visitors see outcomes only. Turn sharing off before changing repository visibility.
 
 ## Why two Sprites?
 
