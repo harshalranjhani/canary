@@ -56,6 +56,6 @@ The Perch uses grants to execute commands, checkpoint and restore the Cage. A ne
 
 ## Development
 
-Canary uses Bun’s HTTP server, SQLite and test runner. There is no build step, and no dependencies to install before you start. Run `bun test` with Bun 1.4.2. The tests use fake connectors and local stand-ins for Sprites.
+Canary uses Bun’s HTTP server, SQLite and test runner. There is no build step, and nothing to install before you start. Run `bun test` with Bun 1.4.2. The tests use fake connectors and local stand-ins for Sprites.
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/). [Design and experiments](spec.md) · [Glossary](GLOSSARY.md) · [Architecture decisions](docs/adr/)
