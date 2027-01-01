@@ -12,7 +12,7 @@ Canary is a personal agent that replays fixes from your GitHub history on Fly.io
 
 ## From a commit to a verdict
 
-1. **Pick a repository.** Canary looks for small commits that changed both code and tests. You choose which ones to keep.
+1. **Pick a repository.** Canary looks for small commits that change both code and tests. You choose which ones to keep.
 2. **Prove each Task.** The commit’s tests must fail three times on the parent and pass three times with the fix. If they pass either way, the Task cannot tell you whether the agent solved it.
 3. **Run a Night.** Every attempt starts from a restored checkpoint. The agent gets the request and the earlier code. Canary puts the original tests back before scoring the result.
 4. **Read the evidence.** Each square is one Run. Open it to see the request, transcript, diff, test output, elapsed time and cost. Compare models side by side or press the bird to hear a spoken report when a Song is ready.
@@ -33,7 +33,7 @@ Once an Arm has a Task it usually passes, press **Make the model worse**. A weak
 
 ## Install Canary
 
-Sign in with the [Fly CLI](https://fly.io/docs/flyctl/install/) and leave room for two Sprites in your organisation. Review the [installer](scripts/install.sh), then run it on your computer.
+Sign in with the [Fly CLI](https://fly.io/docs/flyctl/install/) and leave room for two Sprites in your organisation. Read the [installer](scripts/install.sh) first, then run it on your computer.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
@@ -43,7 +43,7 @@ Open the printed setup URL while signed in to Fly. Connect **GitHub** and **Open
 
 Choose a repository and commits, then review **both** the first comparison limit and the nightly budget before pressing **Start**. Model calls cost money. Canary plans from estimated costs, so an unexpectedly expensive Run can exceed the estimate. Set a provider spending cap too.
 
-Run the installer again with the same settings to update when Canary is idle. Both web services start private. Only share the Visitor service using the command in the Owner controls. Public repositories can expose transcripts and diffs. For private repositories, Visitors see outcomes only. Turn sharing off before changing repository visibility.
+Run the installer again with the same settings to update Canary when it is idle. Both web services start private. Only share the Visitor service using the command in the Owner controls. Public repositories can expose transcripts and diffs. For private repositories, Visitors see outcomes only. Turn sharing off before changing repository visibility.
 
 ## Why two Sprites?
 
@@ -56,6 +56,6 @@ The Perch uses grants to execute commands, checkpoint and restore the Cage. A ne
 
 ## Development
 
-Canary uses Bun’s HTTP server, SQLite and test runner. There is no build step and no dependencies to install. Run `bun test` with Bun 1.4.2. The tests use fake connectors and local stand-ins for Sprites.
+Canary uses Bun’s HTTP server, SQLite and test runner. There is no build step, and nothing to install before you start. Run `bun test` with Bun 1.4.2. The tests use fake connectors and local stand-ins for Sprites.
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/). [Design and experiments](spec.md) · [Glossary](GLOSSARY.md) · [Architecture decisions](docs/adr/)
