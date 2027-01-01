@@ -33,7 +33,7 @@ Once an Arm has a Task it usually passes, press **Make the model worse**. A weak
 
 ## Install Canary
 
-Sign in with the [Fly CLI](https://fly.io/docs/flyctl/install/) and leave room for two Sprites in your organisation. Review the [installer](scripts/install.sh), then run it on your computer.
+Sign in with the [Fly CLI](https://fly.io/docs/flyctl/install/) and leave room for two Sprites in your organisation. Read the [installer](scripts/install.sh) first, then run it on your computer.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/harshalranjhani/canary/main/scripts/install.sh | sh
