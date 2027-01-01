@@ -12,7 +12,7 @@ Canary is a personal agent that replays fixes from your GitHub history on Fly.io
 
 ## From a commit to a verdict
 
-1. **Pick a repository.** Canary looks for small commits that changed both code and tests. You choose which ones to keep.
+1. **Pick a repository.** Canary looks for small commits that change both code and tests. You choose which ones to keep.
 2. **Prove each Task.** The commit’s tests must fail three times on the parent and pass three times with the fix. If they pass either way, the Task cannot tell you whether the agent solved it.
 3. **Run a Night.** Every attempt starts from a restored checkpoint. The agent gets the request and the earlier code. Canary puts the original tests back before scoring the result.
 4. **Read the evidence.** Each square is one Run. Open it to see the request, transcript, diff, test output, elapsed time and cost. Compare models side by side or press the bird to hear a spoken report when a Song is ready.
